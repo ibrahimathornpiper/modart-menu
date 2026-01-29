@@ -1,0 +1,540 @@
+import React, { useState, useEffect, useMemo } from 'react';
+import { HiOutlineTrash, HiOutlineCalendarDays, HiOutlineArrowPath } from 'react-icons/hi2';
+import { ordersAPI, campaignsAPI, analyticsAPI, type Order } from '../../services/api';
+
+type PeriodType = 'today' | 'week' | 'month' | '6months' | 'year' | 'all';
+
+const PERIOD_OPTIONS: { value: PeriodType; label: string }[] = [
+    { value: 'today', label: 'Bugün' },
+    { value: 'week', label: 'Bu Hafta' },
+    { value: 'month', label: 'Bu Ay' },
+    { value: '6months', label: 'Son 6 Ay' },
+    { value: 'year', label: 'Bu Yıl' },
+    { value: 'all', label: 'Tüm Zamanlar' },
+];
+
+export default function AnalyticsPage() {
+    const [orders, setOrders] = useState<Order[]>([]);
+    const [campaigns, setCampaigns] = useState<any[]>([]);
+    const [loading, setLoading] = useState(true);
+    const [isResetting, setIsResetting] = useState(false);
+    const [selectedPeriod, setSelectedPeriod] = useState<PeriodType>('month');
+
+    useEffect(() => {
+        loadData();
+        const interval = setInterval(loadData, 10000);
+        return () => clearInterval(interval);
+    }, []);
+
+    const loadData = async () => {
+        try {
+            const [ordersData, campaignsData] = await Promise.all([
+                ordersAPI.getAll(),
+                campaignsAPI.getAll().catch(() => [])
+            ]);
+            setOrders(ordersData);
+            setCampaigns(campaignsData);
+        } catch (error) {
+            console.error('Failed to load analytics:', error);
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    const handleReset = async () => {
+        if (!confirm('Tüm sipariş ve analitik verilerini silmek istediğinize emin misiniz? Bu işlem geri alınamaz.')) {
+            return;
+        }
+
+        setIsResetting(true);
+        try {
+            await analyticsAPI.reset();
+            await loadData();
+            alert('Tüm veriler sıfırlandı');
+        } catch (error) {
+            alert('Veriler sıfırlanamadı: ' + (error as Error).message);
+        } finally {
+            setIsResetting(false);
+        }
+    };
+
+    // Filter and Process Data
+    const processedData = useMemo(() => {
+        const now = new Date();
+        now.setHours(0, 0, 0, 0); // Start of today (Local Time)
+
+        let startDate: Date;
+        switch (selectedPeriod) {
+            case 'today':
+                startDate = new Date(now);
+                break;
+            case 'week':
+                startDate = new Date(now);
+                startDate.setDate(now.getDate() - 7);
+                break;
+            case 'month':
+                startDate = new Date(now);
+                startDate.setMonth(now.getMonth() - 1);
+                break;
+            case '6months':
+                startDate = new Date(now);
+                startDate.setMonth(now.getMonth() - 6);
+                break;
+            case 'year':
+                startDate = new Date(now);
+                startDate.setFullYear(now.getFullYear() - 1);
+                break;
+            case 'all':
+            default:
+                startDate = new Date(0); // Beginning of time
+                break;
+        }
+
+        // 1. Filter Orders by Date
+        const filteredOrders = orders.filter(order => {
+            const orderDate = new Date(order.createdAt);
+            // We compare actual Date objects which handles timezones if configured correctly or simple enough
+            return orderDate >= startDate;
+        });
+
+        // 2. Calculate Stats
+        const totalOrders = filteredOrders.length;
+        const totalRevenue = filteredOrders.reduce((sum, o) => sum + (o.paidTotal || 0), 0);
+        const averageOrder = totalOrders > 0 ? totalRevenue / totalOrders : 0;
+
+        // 3. Calculate Daily Stats
+        const dailyMap: Record<string, { orders: number; revenue: number }> = {};
+        filteredOrders.forEach(order => {
+            // Use Local Date String for grouping to match user's timezone "Today"
+            const dateKey = new Date(order.createdAt).toLocaleDateString('tr-TR', { year: 'numeric', month: '2-digit', day: '2-digit' }).split('.').reverse().join('-');
+
+            if (!dailyMap[dateKey]) {
+                dailyMap[dateKey] = { orders: 0, revenue: 0 };
+            }
+            dailyMap[dateKey].orders++;
+            dailyMap[dateKey].revenue += (order.paidTotal || 0);
+        });
+
+        const dailyStats = Object.entries(dailyMap)
+            .map(([date, data]) => ({ date, ...data }))
+            .sort((a, b) => a.date.localeCompare(b.date));
+
+        // 4. Calculate Top Products (using PAID items)
+        const productCounts: Record<string, { count: number; revenue: number }> = {};
+        filteredOrders.forEach(order => {
+            try {
+                const itemsStr = order.paidItems && order.paidItems !== '[]' ? order.paidItems : '[]';
+                const items = JSON.parse(itemsStr);
+
+                items.forEach((item: any) => {
+                    const name = item.name || 'Unknown';
+                    if (!productCounts[name]) {
+                        productCounts[name] = { count: 0, revenue: 0 };
+                    }
+                    productCounts[name].count += (item.quantity || 0);
+                    productCounts[name].revenue += (item.price || 0) * (item.quantity || 0);
+                });
+            } catch (e) { }
+        });
+
+        const topProducts = Object.entries(productCounts)
+            .map(([name, data]) => ({
+                name,
+                quantity: data.count,
+                revenue: `₺${data.revenue.toLocaleString('tr-TR', { maximumFractionDigits: 0 })}`,
+                rawRevenue: data.revenue
+            }))
+            .sort((a, b) => b.quantity - a.quantity) // Sort by quantity sold
+            .slice(0, 5)
+            .map((p, i) => ({ ...p, rank: i + 1, category: 'Genel' }));
+
+
+        // 5. Calculate Takeaway Stats (tableNumber = 0 or null) - Same logic as POS
+        const takeawayOrders = filteredOrders.filter(o => !o.tableNumber || Number(o.tableNumber) === 0);
+        // Only completed takeaway orders count for revenue/count in analytics
+        const completedTakeaway = takeawayOrders.filter(o => o.status === 'tamamlandı' || o.deliveryStatus === 'completed');
+        const takeawayRevenue = completedTakeaway.reduce((sum, o) => sum + (o.total || 0), 0);
+        const takeawayCount = completedTakeaway.length;
+
+        // 6. Calculate Payment Method Stats
+        const paymentMethods = { cash: 0, credit: 0, debit: 0 };
+        filteredOrders.forEach(order => {
+            try {
+                const payments = JSON.parse(order.payments || '[]');
+                if (Array.isArray(payments) && payments.length > 0) {
+                    payments.forEach((p: any) => {
+                        const method = (p.method || 'Nakit').toLowerCase();
+                        if (method === 'nakit' || method === 'cash') paymentMethods.cash += p.amount;
+                        else if (method === 'kredi kartı' || method === 'credit') paymentMethods.credit += p.amount;
+                        else if (method === 'banka kartı' || method === 'debit') paymentMethods.debit += p.amount;
+                    });
+                } else if (order.paidTotal > 0) {
+                    // Fallback for orders without explicit payment logs
+                    paymentMethods.cash += order.paidTotal;
+                }
+            } catch (e) {
+                if (order.paidTotal > 0) paymentMethods.cash += order.paidTotal;
+            }
+        });
+
+        return {
+            dailyStats,
+            totalOrders,
+            totalRevenue,
+            averageOrder,
+            topProducts,
+            takeawayCount,
+            takeawayRevenue,
+            paymentMethods
+        };
+    }, [orders, selectedPeriod]);
+
+    if (loading) {
+        return (
+            <div className="flex items-center justify-center h-64">
+                <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-brand-primary"></div>
+            </div>
+        );
+    }
+
+    const stats = [
+        {
+            label: 'TOPLAM GELİR',
+            value: `₺${(processedData.totalRevenue || 0).toLocaleString('tr-TR', { maximumFractionDigits: 0 })}`,
+            change: '',
+            trend: 'neutral'
+        },
+        {
+            label: 'ORT. SİPARİŞ',
+            value: `₺${(processedData.averageOrder || 0).toLocaleString('tr-TR', { maximumFractionDigits: 0 })}`,
+            change: '',
+            trend: 'neutral'
+        },
+        {
+            label: 'TOPLAM SİPARİŞ',
+            value: (processedData.totalOrders || 0).toString(),
+            change: '',
+            trend: 'neutral'
+        },
+        {
+            label: 'AKTİF KAMPANYA',
+            value: campaigns.filter(c => c.isActive).length.toString(),
+            change: '',
+            trend: 'neutral'
+        },
+    ];
+
+    const secondaryStats = [
+        { label: 'AKTİF KAMPANYA', value: campaigns.filter(c => c.isActive).length.toString() },
+        { label: 'TOPLAM KAMPANYA', value: campaigns.length.toString() },
+        { label: 'VIP HEDEFLİ', value: campaigns.filter(c => c.targetSegment === 'vip').length.toString() },
+        { label: 'YENİ MÜŞTERİ', value: campaigns.filter(c => c.targetSegment === 'new').length.toString() },
+    ];
+
+    // Create display data from processed daily stats
+    const displayData = processedData.dailyStats;
+
+    // Group data based on period for chart display
+    const chartData = (() => {
+        if (displayData.length === 0) return [];
+
+        if (selectedPeriod === 'today' || selectedPeriod === 'week' || selectedPeriod === 'month') {
+            // Show daily
+            return displayData.map(stat => {
+                // Ensure date is parsed correctly from YYYY-MM-DD
+                const parts = stat.date.split('-');
+                const date = new Date(parseInt(parts[0]), parseInt(parts[1]) - 1, parseInt(parts[2]));
+                return {
+                    label: date.toLocaleDateString('tr-TR', { day: 'numeric', month: 'short' }),
+                    value: stat.revenue
+                };
+            });
+        } else {
+            // Show monthly
+            const monthlyMap: Record<string, number> = {};
+            displayData.forEach(stat => {
+                const parts = stat.date.split('-');
+                const date = new Date(parseInt(parts[0]), parseInt(parts[1]) - 1, parseInt(parts[2]));
+                const key = date.toLocaleDateString('tr-TR', { month: 'short', year: '2-digit' }).toUpperCase();
+                monthlyMap[key] = (monthlyMap[key] || 0) + stat.revenue;
+            });
+            return Object.entries(monthlyMap).map(([label, value]) => ({ label, value }));
+        }
+    })();
+
+    // Normalize chart values for display
+    const maxValue = Math.max(...chartData.map(d => d.value), 1);
+    const normalizedChartData = chartData.map(d => ({
+        ...d,
+        displayValue: (d.value / maxValue) * 100
+    }));
+
+    return (
+        <div className="space-y-8">
+            {/* Header */}
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div>
+                    <h2 className="text-2xl font-bold text-gray-800">ANALİTİK</h2>
+                    <p className="text-gray-500 text-sm">Gerçek zamanlı iş zekası ve performans metrikleri</p>
+                </div>
+                <div className="flex items-center gap-3">
+                    {/* Period Filter */}
+                    <div className="flex items-center gap-2 bg-white border border-gray-200 rounded-lg px-3 py-2 shadow-sm">
+                        <HiOutlineCalendarDays className="w-4 h-4 text-gray-400" />
+                        <select
+                            value={selectedPeriod}
+                            onChange={(e) => setSelectedPeriod(e.target.value as PeriodType)}
+                            className="text-sm font-medium text-gray-700 bg-transparent border-none focus:outline-none focus:ring-0 cursor-pointer pr-6"
+                        >
+                            {PERIOD_OPTIONS.map(option => (
+                                <option key={option.value} value={option.value}>
+                                    {option.label}
+                                </option>
+                            ))}
+                        </select>
+                    </div>
+
+                    {/* Refresh Button */}
+                    <button
+                        onClick={loadData}
+                        className="p-2 bg-white border border-gray-200 rounded-lg hover:bg-gray-50 transition-colors shadow-sm"
+                        title="Yenile"
+                    >
+                        <HiOutlineArrowPath className="w-4 h-4 text-gray-600" />
+                    </button>
+
+                    {/* Reset Button */}
+                    <button
+                        onClick={handleReset}
+                        disabled={isResetting}
+                        className="flex items-center gap-2 px-4 py-2 bg-red-500 text-white rounded-lg hover:bg-red-600 transition-colors disabled:opacity-50"
+                    >
+                        <HiOutlineTrash className="w-4 h-4" />
+                        {isResetting ? 'Sıfırlanıyor...' : 'Verileri Sıfırla'}
+                    </button>
+                </div>
+            </div>
+
+            {/* Period Label */}
+            <div className="flex items-center gap-2 text-sm text-gray-500">
+                <span className="font-medium">Gösterilen dönem:</span>
+                <span className="px-2 py-1 bg-brand-primary/10 text-brand-primary rounded-md font-bold">
+                    {PERIOD_OPTIONS.find(p => p.value === selectedPeriod)?.label}
+                </span>
+                {selectedPeriod !== 'all' && (
+                    <span className="text-gray-400">
+                        ({processedData.dailyStats.length} gün verisi)
+                    </span>
+                )}
+            </div>
+
+            {/* Stats Overview */}
+            <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
+                {/* Main Stats */}
+                <div className="lg:col-span-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                    {stats.map((stat, index) => (
+                        <div key={index} className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100 flex flex-col justify-between h-32">
+                            <div>
+                                <div className="text-xs font-semibold text-gray-400 tracking-wider mb-1 uppercase">{stat.label}</div>
+                                <div className="text-2xl font-bold text-gray-900">{stat.value}</div>
+                            </div>
+                        </div>
+                    ))}
+                </div>
+
+                {/* Secondary Stats */}
+                <div className="lg:col-span-4 grid grid-cols-2 lg:grid-cols-4 gap-4">
+                    {secondaryStats.map((stat, index) => (
+                        <div key={index} className="bg-white p-4 rounded-xl shadow-sm border border-gray-100 flex flex-col justify-center items-center text-center">
+                            <div className="text-[10px] font-bold text-gray-400 uppercase tracking-wide mb-1 opacity-80">{stat.label}</div>
+                            <div className="text-xl font-bold text-gray-800">{stat.value}</div>
+                        </div>
+                    ))}
+                </div>
+
+                {/* Takeaway Stats Card */}
+                <div className="lg:col-span-2">
+                    <div className="bg-gradient-to-br from-orange-500 to-amber-500 p-6 rounded-2xl shadow-lg shadow-orange-500/20 text-white h-full">
+                        <div className="flex items-center gap-3 mb-4">
+                            <div className="w-10 h-10 bg-white/20 rounded-xl flex items-center justify-center">
+                                <span className="text-xl">🛍️</span>
+                            </div>
+                            <div>
+                                <h3 className="font-bold text-lg text-white">TAKEAWAY SİPARİŞLER</h3>
+                                <p className="text-white/70 text-xs">{PERIOD_OPTIONS.find(p => p.value === selectedPeriod)?.label} dönemi</p>
+                            </div>
+                        </div>
+                        <div className="grid grid-cols-3 gap-4 mt-6">
+                            <div>
+                                <div className="text-white/60 text-[10px] uppercase tracking-wider mb-1">Sipariş</div>
+                                <div className="text-xl font-bold">{processedData.takeawayCount || 0}</div>
+                            </div>
+                            <div>
+                                <div className="text-white/60 text-[10px] uppercase tracking-wider mb-1">Gelir</div>
+                                <div className="text-xl font-bold">₺{(processedData.takeawayRevenue || 0).toLocaleString('tr-TR', { maximumFractionDigits: 0 })}</div>
+                            </div>
+                            <div>
+                                <div className="text-white/60 text-[10px] uppercase tracking-wider mb-1">Ortalama</div>
+                                <div className="text-xl font-bold">
+                                    ₺{processedData.takeawayCount > 0 ? ((processedData.takeawayRevenue || 0) / processedData.takeawayCount).toLocaleString('tr-TR', { maximumFractionDigits: 0 }) : '0'}
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                {/* Payment Breakdown Card */}
+                <div className="lg:col-span-2">
+                    <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100 h-full">
+                        <div className="flex items-center gap-3 mb-6">
+                            <div className="w-10 h-10 bg-green-50 rounded-xl flex items-center justify-center">
+                                <span className="text-xl">💳</span>
+                            </div>
+                            <div>
+                                <h3 className="font-bold text-lg text-gray-800 uppercase">ÖDEME DAĞILIMI</h3>
+                                <p className="text-gray-500 text-xs">Yöntem bazlı gelir kırılımı</p>
+                            </div>
+                        </div>
+                        <div className="grid grid-cols-3 gap-4">
+                            <div className="p-3 bg-gray-50 rounded-xl border border-gray-100 font-bold">
+                                <div className="text-[10px] text-gray-400 uppercase mb-1">NAKİT</div>
+                                <div className="text-lg text-gray-800">₺{processedData.paymentMethods.cash.toLocaleString('tr-TR', { maximumFractionDigits: 0 })}</div>
+                            </div>
+                            <div className="p-3 bg-gray-50 rounded-xl border border-gray-100 font-bold">
+                                <div className="text-[10px] text-gray-400 uppercase mb-1">KREDİ K.</div>
+                                <div className="text-lg text-gray-800">₺{processedData.paymentMethods.credit.toLocaleString('tr-TR', { maximumFractionDigits: 0 })}</div>
+                            </div>
+                            <div className="p-3 bg-gray-50 rounded-xl border border-gray-100 font-bold">
+                                <div className="text-[10px] text-gray-400 uppercase mb-1">BANKA K.</div>
+                                <div className="text-lg text-gray-800">₺{processedData.paymentMethods.debit.toLocaleString('tr-TR', { maximumFractionDigits: 0 })}</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            {/* Charts Row */}
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                {/* Revenue Chart */}
+                <div className="lg:col-span-2 bg-white p-6 rounded-2xl shadow-sm border border-gray-100">
+                    <div className="flex justify-between items-center mb-8">
+                        <div>
+                            <h3 className="text-lg font-bold text-gray-800">GELİR EĞRİSİ</h3>
+                            <p className="text-xs text-gray-500 font-medium">
+                                {selectedPeriod === 'today' || selectedPeriod === 'week' || selectedPeriod === 'month'
+                                    ? 'Günlük performans'
+                                    : 'Aylık performans'}
+                            </p>
+                        </div>
+                    </div>
+
+                    {normalizedChartData.length > 0 ? (
+                        <div className="h-64 flex items-end justify-between gap-1 px-2">
+                            {normalizedChartData.map((item, index) => (
+                                <div key={index} className="flex flex-col items-center gap-2 group w-full">
+                                    <div className="w-full bg-gray-50 rounded-t-lg relative h-48 flex items-end">
+                                        <div className="absolute bottom-full mb-2 left-1/2 -translate-x-1/2 bg-gray-800 text-white text-xs py-1 px-2 rounded opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap z-10 pointer-events-none">
+                                            ₺{item.value.toLocaleString('tr-TR', { maximumFractionDigits: 0 })}
+                                        </div>
+                                        <div
+                                            className="w-full bg-brand-primary/80 group-hover:bg-brand-primary transition-all duration-500 rounded-t-sm"
+                                            style={{ height: `${item.displayValue}%` }}
+                                        ></div>
+                                    </div>
+                                    <span className="text-[10px] font-bold text-gray-400">{item.label}</span>
+                                </div>
+                            ))}
+                        </div>
+                    ) : (
+                        <div className="h-64 flex items-center justify-center text-gray-400">
+                            Bu dönem için veri yok
+                        </div>
+                    )}
+                </div>
+
+                {/* Category Summary */}
+                <div className="bg-brand-primary text-white p-6 rounded-2xl shadow-lg shadow-brand-primary/20 flex flex-col justify-between">
+                    <div>
+                        <h3 className="text-lg font-bold text-white/90 mb-1">DÖNEM PERFORMANSI</h3>
+                        <p className="text-sm text-white/60">
+                            {PERIOD_OPTIONS.find(p => p.value === selectedPeriod)?.label}
+                        </p>
+                    </div>
+
+                    <div className="space-y-6 my-auto">
+                        <div>
+                            <div className="text-sm text-white/60 mb-1 uppercase tracking-wider font-medium">TOPLAM SATIŞ</div>
+                            <div className="text-4xl font-bold tracking-tight">
+                                ₺{(processedData.totalRevenue || 0).toLocaleString('tr-TR', { maximumFractionDigits: 0 })}
+                            </div>
+                        </div>
+
+                        <div className="space-y-3">
+                            <div className="flex items-center justify-between text-sm">
+                                <span className="flex items-center gap-2">
+                                    <span className="w-3 h-3 rounded-full bg-white"></span>
+                                    <span className="font-medium">Sipariş Sayısı</span>
+                                </span>
+                                <span className="font-bold">{processedData.totalOrders || 0}</span>
+                            </div>
+                            <div className="flex items-center justify-between text-sm">
+                                <span className="flex items-center gap-2">
+                                    <span className="w-3 h-3 rounded-full bg-white/60"></span>
+                                    <span className="font-medium">Ortalama</span>
+                                </span>
+                                <span className="font-bold">
+                                    ₺{(processedData.averageOrder || 0).toLocaleString('tr-TR', { maximumFractionDigits: 0 })}
+                                </span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            {/* Top Products Table */}
+            <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
+                <div className="p-6 border-b border-gray-100">
+                    <h3 className="text-lg font-bold text-gray-800">EN ÇOK SATILAN ÜRÜNLER</h3>
+                </div>
+                {processedData.topProducts.length > 0 ? (
+                    <div className="overflow-x-auto">
+                        <table className="w-full text-sm text-left">
+                            <thead className="text-xs text-gray-500 uppercase bg-gray-50/50">
+                                <tr>
+                                    <th className="px-6 py-3 font-semibold text-center w-16">SIRA</th>
+                                    <th className="px-6 py-3 font-semibold">ÜRÜN</th>
+                                    <th className="px-6 py-3 font-semibold text-center">ADET</th>
+                                    <th className="px-6 py-3 font-semibold text-right">GELİR</th>
+                                </tr>
+                            </thead>
+                            <tbody className="divide-y divide-gray-100">
+                                {processedData.topProducts.map((product) => (
+                                    <tr key={product.rank} className="hover:bg-gray-50/50 transition-colors">
+                                        <td className="px-6 py-4 text-center font-bold text-gray-400">
+                                            #{product.rank}
+                                        </td>
+                                        <td className="px-6 py-4 font-bold text-gray-900">
+                                            {product.name}
+                                        </td>
+                                        <td className="px-6 py-4 text-center">
+                                            <span className="inline-block px-2 py-1 bg-gray-100 rounded text-xs font-bold text-gray-600">
+                                                {product.quantity}
+                                            </span>
+                                        </td>
+                                        <td className="px-6 py-4 text-right font-mono font-medium text-gray-700">
+                                            {product.revenue}
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                ) : (
+                    <div className="p-12 text-center text-gray-400">
+                        Bu dönemde satış yok
+                    </div>
+                )}
+            </div>
+        </div>
+    );
+}

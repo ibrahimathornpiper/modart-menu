@@ -1,0 +1,60 @@
+# --- System & OS ---
+.DS_Store
+Thumbs.db
+.env
+.env.*
+!.env.example
+
+# --- Python & Virtual Environments (ВАЖНО!) ---
+venv/
+env/
+.env/
+ENV/
+bin/
+lib/
+share/
+pyvenv.cfg
+*.pyc
+__pycache__/
+
+# --- Node.js & Frontend ---
+node_modules/
+.npm/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# --- Build & Artifacts ---
+dist/
+build/
+out/
+.next/
+.cache/
+/.react-router/
+.vite/
+.server/
+
+# --- Logs ---
+*.log
+logs/
+*.log.*
+
+# --- Database & Prisma ---
+*.sqlite
+*.sqlite-journal
+*.db
+*.db-journal
+prisma/dev.db
+prisma/backup/
+prisma/backups/
+*.gz
+
+# --- Static Assets & Uploads ---
+public/uploads/*
+!public/uploads/.gitkeep
+
+# Если изображения в корне public — это мусор от тестов:
+# public/*.png
+# public/*.jpg
+# public/*.webp

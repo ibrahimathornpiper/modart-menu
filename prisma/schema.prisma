@@ -1,0 +1,148 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id          Int     @id @default(autoincrement())
+  username    String  @unique
+  email       String? @unique
+  password    String
+  role        String  @default("user") // admin, user
+  permissions String? // JSON string: {"orders": {"read": true, "edit": false}, ...}
+}
+
+model Table {
+  id         Int      @id @default(autoincrement())
+  number     Int      @unique
+  status     String   @default("available") // available, active, occupied
+  lastActive DateTime @default(now())
+}
+
+
+model Category {
+  id   Int    @id @default(autoincrement())
+  name String @unique
+}
+
+model Product {
+  id          String  @id @default(uuid())
+  name        String
+  price       Float
+  category    String
+  image       String
+  description String?
+  stockId     String? // Link to Stock model
+}
+
+model Workshop {
+  id          String   @id @default(uuid())
+  title       String
+  date        String
+  time        String
+  endTime     String?  // End time for time blocks (e.g., "15:00")
+  type        String   @default("workshop") // "workshop" or "timeBlock"
+  capacity    Int
+  enrolled    Int      @default(0)
+  price       Float
+  status      String   @default("active") // active, passive, soldout, expired
+  description String
+  image       String?  // Thumbnail image URL
+}
+
+model Request {
+  id             Int      @id @default(autoincrement())
+  tableNumber    Int
+  items          String   // JSON string of items and quantities
+  total          Float
+  discountAmount Float    @default(0)
+  discountName   String?
+  status         String   @default("pending") // pending, acknowledged, declined, converted
+  sessionId      String?
+  customerId     String?
+  customerName   String?  // Display name or "UserX"
+  createdAt      DateTime @default(now())
+  acknowledgedAt DateTime?
+  orderId        Int?     // Link to Order once converted
+}
+
+model Order {
+  id             Int      @id @default(autoincrement())
+  tableNumber    Int?
+  items          String   // JSON string of items and quantities
+  paidItems      String   @default("[]")  // JSON array of paid items with quantities [{id, quantity, paidAt}]
+  paidTotal      Float    @default(0)     // Total amount already paid
+  total          Float
+  discountAmount Float    @default(0)
+  discountName   String?
+  status         String   @default("pending") // pending, preparing, completed
+  deliveryStatus String   @default("pending") // pending, delivered, confirmed
+  deliveredAt    DateTime?
+  confirmedAt    DateTime?
+
+  createdAt      DateTime @default(now())
+  sessionId      String?
+  customerId     String?  // Optional link to Customer for order history
+  customerName   String?  // Display name from social login or "UserX"
+  payments       String   @default("[]") // JSON array of payments: [{amount, method, timestamp}]
+}
+
+model Analytic {
+  id        Int      @id @default(autoincrement())
+  type      String
+  value     String
+  timestamp DateTime @default(now())
+}
+
+model Customer {
+  id                String   @id @default(uuid())
+  name              String
+  email             String   @unique
+  phone             String?
+  source            String   @default("Manual") // Instagram, Facebook, Google, Manual
+  segment           String   @default("new") // new, regular, vip
+  totalSpent        Float    @default(0)
+  workshopsAttended Int      @default(0)
+  lastVisit         String
+  ordersCount       Int      @default(0)
+}
+
+model Stock {
+  id            String   @id @default(uuid())
+  name          String
+  group         String   @default("Cafe Items") // E-commerce, Workshop Kits, Cafe Items
+  stock         Float    @default(0)
+  minStock      Float    @default(0)
+  unit          String
+  lastRestocked String
+  autoDeduct    Boolean  @default(true)
+  price         Float    @default(0)
+}
+
+model Campaign {
+  id          String   @id @default(uuid())
+  name        String
+  description String?
+  discountType String  @default("percentage") // percentage, fixed
+  discountValue Float
+  targetSegment String? // new, regular, vip, or null for all
+  targetCategory String? // cafe, atolye, or null for all
+  targetEmails String? // Comma separated emails for specific user targeting
+  minPurchase Float    @default(0)
+  validFrom   DateTime @default(now())
+  validUntil  DateTime?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+}
+
+model IntegrationSettings {
+  id          String   @id @default("tokenx")
+  apiEndpoint String?
+  apiKey      String?  // Encrypted with AES-256
+  testMode    Boolean  @default(true)
+  updatedAt   DateTime @updatedAt
+}

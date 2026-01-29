@@ -1,0 +1,50 @@
+name: CI/CD Pipeline
+
+on:
+  push:
+    branches: [ "main" ]       # 1. При пуше -> обновляем TEST
+  release:
+    types: [published]         # 2. При релизе -> обновляем LIVE
+
+jobs:
+  # === ЗАДАЧА 1: Обновить TEST (menu.hornpiper.site) ===
+  deploy-test:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy to Test Server
+        uses: appleboy/ssh-action@master
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          port: 23422
+          script: |
+            echo "🚧 Deploying to TEST environment..."
+            cd /home/hornpiper/menu.hornpiper.site
+            # Тянем свежий код
+            git pull origin main
+            # Пересобираем контейнеры (с новыми конфигами)
+            docker compose up -d --build --remove-orphans
+            echo "✅ Test Deploy Complete!"
+
+  # === ЗАДАЧА 2: Обновить LIVE (menu.hornpiper.com) ===
+  deploy-live:
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy to Live Server
+        uses: appleboy/ssh-action@master
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          port: 23422
+          script: |
+            echo "🚀 Deploying to LIVE environment..."
+            cd /home/hornpiper/menu.hornpiper.com
+            # Тянем свежий код
+            git pull origin main
+            # Пересобираем (используя порты из .env который мы настроили в Шаге 1)
+            docker compose up -d --build --remove-orphans
+            echo "✅ Live Deploy Complete!"

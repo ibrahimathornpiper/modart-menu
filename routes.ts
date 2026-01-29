@@ -1,0 +1,1102 @@
+
+import express from 'express';
+import { prisma } from './db';
+import path from 'path';
+import fs from 'fs';
+import bcrypt from 'bcryptjs';
+import jwt from 'jsonwebtoken';
+import multer from 'multer';
+
+const router = express.Router();
+
+// Configure Multer for file uploads
+const storage = multer.diskStorage({
+    destination: (req, file, cb) => {
+        const uploadDir = path.join(process.cwd(), 'public/uploads');
+        if (!fs.existsSync(uploadDir)) {
+            fs.mkdirSync(uploadDir, { recursive: true });
+        }
+        cb(null, uploadDir);
+    },
+    filename: (req, file, cb) => {
+        const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
+        cb(null, uniqueSuffix + path.extname(file.originalname));
+    }
+});
+
+const upload = multer({ storage });
+
+// === HELPER: User Deduplication (Task 3) ===
+async function getOrCreateUser(userData: { name?: string, phone?: string, email?: string }) {
+    const { name, phone, email } = userData;
+    if (!phone && !email) return null; // Can't de-dupe without identifiers
+
+    // 1. Priority: Phone
+    if (phone) {
+        const existing = await prisma.customer.findFirst({ where: { phone } });
+        if (existing) {
+            // Merge email if missing
+            if (email && !existing.email) {
+                return await prisma.customer.update({ where: { id: existing.id }, data: { email } });
+            }
+            return existing;
+        }
+    }
+
+    // 2. Secondary: Email
+    if (email) {
+        const existing = await prisma.customer.findUnique({ where: { email } });
+        if (existing) {
+            if (phone && !existing.phone) {
+                return await prisma.customer.update({ where: { id: existing.id }, data: { phone } });
+            }
+            return existing;
+        }
+    }
+
+    // 3. Create
+    return await prisma.customer.create({
+        data: {
+            name: name || 'Guest',
+            email: email || `guest-${Date.now()}@modart.com`,
+            phone: phone,
+            source: 'Manual',
+            segment: 'new',
+            ordersCount: 0,
+            totalSpent: 0,
+            lastVisit: new Date().toISOString()
+        }
+    });
+}
+
+
+// ============ FILE UPLOAD ============
+router.post('/upload', upload.single('image'), (req, res) => {
+    try {
+        if (!req.file) {
+            return res.status(400).json({ message: 'No file uploaded' });
+        }
+        // Return URL relative to server root
+        const imageUrl = `/uploads/${req.file.filename}`;
+        res.json({ url: imageUrl });
+    } catch (error) {
+        console.error('Upload error:', error);
+        res.status(500).json({ message: 'Upload failed' });
+    }
+});
+
+// ============ PRODUCTS ============
+router.get('/products', async (req, res) => {
+    try {
+        const products = await prisma.product.findMany();
+        res.json(products);
+    } catch (error) {
+        console.error('Error fetching products:', error);
+        res.status(500).json({ error: 'Failed to fetch products' });
+    }
+});
+
+router.post('/products', async (req, res) => {
+    try {
+        const product = await prisma.product.create({
+            data: req.body
+        });
+        res.json(product);
+    } catch (error) {
+        console.error(error);
+        res.status(500).json({ error: 'Failed to create product' });
+    }
+});
+
+router.patch('/products/:id', async (req, res) => {
+    try {
+        const { id } = req.params;
+        const product = await prisma.product.update({
+            where: { id },
+            data: req.body
+        });
+        res.json(product);
+    } catch (error) {
+        res.status(500).json({ error: 'Failed to update product' });
+    }
+});
+
+router.delete('/products/:id', async (req, res) => {
+    try {
+        const { id } = req.params;
+        await prisma.product.delete({ where: { id } });
+        res.json({ success: true });
+    } catch (error) {
+        res.status(500).json({ error: 'Failed to delete product' });
+    }
+});
+
+router.post('/products/bulk', async (req, res) => {
+    try {
+        const products = req.body;
+        if (!Array.isArray(products)) {
+            return res.status(400).json({ error: 'Invalid data format' });
+        }
+        const created = await prisma.product.createMany({
+            data: products
+        });
+        res.json(created);
+    } catch (error) {
+        res.status(500).json({ error: 'Failed to bulk create products' });
+    }
+});
+
+
+// ============ CAMPAIGNS ============
+router.get('/campaigns', async (req, res) => {
+    try {
+        const campaigns = await prisma.campaign.findMany();
+        res.json(campaigns);
+    } catch (error) {
+        console.error('Error fetching campaigns:', error);
+        res.status(500).json({ error: 'Failed to fetch campaigns' });
+    }
+});
+
+router.post('/campaigns', async (req, res) => {
+    try {
+        const campaign = await prisma.campaign.create({ data: req.body });
+        res.json(campaign);
+    } catch (error) {
+        res.status(500).json({ error: 'Failed to create campaign' });
+    }
+});
+
+router.patch('/campaigns/:id', async (req, res) => {
+    try {
+        const { id } = req.params;
+        const campaign = await prisma.campaign.update({
+            where: { id },
+            data: req.body
+        });
+        res.json(campaign);
+    } catch (error) {
+        res.status(500).json({ error: 'Failed to update campaign' });
+    }
+});
+
+
+router.delete('/campaigns/:id', async (req, res) => {
+    try {
+        const { id } = req.params;
+        await prisma.campaign.delete({ where: { id } });
+        res.json({ success: true });
+    } catch (error) {
+        res.status(500).json({ error: 'Failed to delete campaign' });
+    }
+});
+
+
+// ============ STOCKS ============
+router.get('/stocks', async (req, res) => {
+    try {
+        const stocks = await prisma.stock.findMany();
+        res.json(stocks);
+    } catch (error) {
+        console.error('Error fetching stocks:', error);
+        res.status(500).json({ error: 'Failed to fetch stocks' });
+    }
+});
+
+router.post('/stocks', async (req, res) => {
+    try {
+        const stock = await prisma.stock.create({ data: req.body });
+        res.json(stock);
+    } catch (error) {
+        console.error(error);
+        res.status(500).json({ error: 'Failed to create stock' });
+    }
+});
+
+router.patch('/stocks/:id', async (req, res) => {
+    try {
+        const { id } = req.params;
+        const stock = await prisma.stock.update({
+            where: { id },
+            data: req.body
+        });
+        res.json(stock);
+    } catch (error) {
+        res.status(500).json({ error: 'Failed to update stock' });
+    }
+});
+
+router.delete('/stocks/:id', async (req, res) => {
+    try {
+        const { id } = req.params;
+        await prisma.stock.delete({ where: { id } });
+        res.json({ success: true });
+    } catch (error) {
+        res.status(500).json({ error: 'Failed to delete stock' });
+    }
+});
+
+// ============ CATEGORIES ============
+router.get('/categories', async (req, res) => {
+    try {
+        const categories = await prisma.category.findMany();
+        res.json(categories);
+    } catch (error) {
+        res.status(500).json({ error: 'Failed to fetch categories' });
+    }
+});
+
+router.post('/categories', async (req, res) => {
+    try {
+        const { name } = req.body;
+        const category = await prisma.category.create({ data: { name } });
+        res.json(category);
+    } catch (error) {
+        res.status(500).json({ error: 'Failed to create category' });
+    }
+});
+
+router.delete('/categories/:id', async (req, res) => {
+    try {
+        const id = parseInt(req.params.id);
+        await prisma.category.delete({ where: { id } });
+        res.json({ success: true });
+    } catch (error) {
+        res.status(500).json({ error: 'Failed to delete category' });
+    }
+});
+
+
+// ============ WORKSHOPS ============
+router.get('/workshops', async (req, res) => {
+    try {
+        const workshops = await prisma.workshop.findMany();
+        res.json(workshops);
+    } catch (error) {
+        res.status(500).json({ error: 'Failed to fetch workshops' });
+    }
+});
+
+router.post('/workshops', async (req, res) => {
+    try {
+        const workshop = await prisma.workshop.create({ data: req.body });
+        res.json(workshop);
+    } catch (error) {
+        console.error(error);
+        res.status(500).json({ error: 'Failed to create workshop' });
+    }
+});
+
+router.patch('/workshops/:id', async (req, res) => {
+    try {
+        const { id } = req.params;
+        const workshop = await prisma.workshop.update({
+            where: { id },
+            data: req.body
+        });
+        res.json(workshop);
+    } catch (error) {
+        res.status(500).json({ error: 'Failed to update workshop' });
+    }
+});
+
+router.delete('/workshops/:id', async (req, res) => {
+    try {
+        const { id } = req.params;
+        await prisma.workshop.delete({ where: { id } });
+        res.json({ success: true });
+    } catch (error) {
+        res.status(500).json({ error: 'Failed to delete workshop' });
+    }
+});
+
+// Workshop Registrations
+router.get('/workshops/:id/registrations', async (req, res) => {
+    try {
+        const { id } = req.params;
+        const registrations = await prisma.workshopRegistration.findMany({
+            where: { workshopId: id }
+        });
+        res.json(registrations);
+    } catch (error) {
+        res.status(500).json({ error: 'Failed to fetch registrations' });
+    }
+});
+
+router.post('/workshops/:id/register', async (req, res) => {
+    try {
+        const { id } = req.params;
+        const registration = await prisma.workshopRegistration.create({
+            data: {
+                workshopId: id,
+                ...req.body
+            }
+        });
+
+        // Update workshop enrolled count
+        await prisma.workshop.update({
+            where: { id },
+            data: { enrolled: { increment: req.body.guestCount || 1 } }
+        });
+
+        res.json({ success: true, registration });
+    } catch (error) {
+        console.error(error);
+        res.status(500).json({ error: 'Registration failed' });
+    }
+});
+
+router.delete('/workshops/:id/registrations/:regId', async (req, res) => {
+    try {
+        const { id, regId } = req.params;
+        const registration = await prisma.workshopRegistration.delete({
+            where: { id: parseInt(regId) }
+        });
+
+        // Update workshop enrolled count
+        await prisma.workshop.update({
+            where: { id },
+            data: { enrolled: { decrement: registration.guestCount || 1 } }
+        });
+
+        res.json({ success: true });
+    } catch (error) {
+        res.status(500).json({ error: 'Failed to delete registration' });
+    }
+});
+
+
+// ============ ANALYTICS ============
+// ============ ANALYTICS ============
+router.get('/analytics/summary', async (req, res) => {
+    try {
+        const totalOrders = await prisma.order.count();
+
+        // Robust calculation using findMany instead of aggregate to avoid SQLite/Prisma quirks
+        // Fetch all orders with > 0 revenue to inspect
+        const allRevenueOrders = await prisma.order.findMany({
+            select: { paidTotal: true }
+        });
+        const totalRevenue = allRevenueOrders.reduce((sum, o) => sum + (o.paidTotal || 0), 0);
+
+        // Daily Stats (Last 7 Days)
+        const now = new Date();
+        const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+
+        const recentOrders = await prisma.order.findMany({
+            where: {
+                createdAt: { gte: sevenDaysAgo }
+            },
+            select: {
+                createdAt: true,
+                paidTotal: true,
+                total: true,
+                payments: true
+            }
+        });
+
+        // Calculate today's stats (Using Turkey Time UTC+3)
+        const turkeyOffset = 3 * 60 * 60 * 1000;
+        const startOfTodayTurkeyUTC = new Date();
+        startOfTodayTurkeyUTC.setTime(now.getTime() + turkeyOffset);
+        startOfTodayTurkeyUTC.setUTCHours(0, 0, 0, 0);
+        const startOfTodayInUTC = new Date(startOfTodayTurkeyUTC.getTime() - turkeyOffset);
+
+        const todaysOrders = recentOrders.filter((o: any) => new Date(o.createdAt) >= startOfTodayInUTC);
+        const todayRevenue = todaysOrders.reduce((sum: number, o: any) => sum + (o.paidTotal || 0), 0);
+        const todayCount = todaysOrders.length;
+        const averageOrder = todayCount > 0 ? todayRevenue / todayCount : 0;
+
+        // Payment Method Totals
+        const paymentMethods = { cash: 0, credit: 0, debit: 0 };
+        todaysOrders.forEach((order: any) => {
+            try {
+                const payments = JSON.parse(order.payments || '[]');
+                if (Array.isArray(payments) && payments.length > 0) {
+                    payments.forEach((p: any) => {
+                        const method = (p.method || 'Nakit').toLowerCase();
+                        if (method === 'nakit' || method === 'cash') paymentMethods.cash += p.amount;
+                        else if (method === 'kredi kartı' || method === 'credit') paymentMethods.credit += p.amount;
+                        else if (method === 'banka kartı' || method === 'debit') paymentMethods.debit += p.amount;
+                    });
+                } else if (order.paidTotal > 0) {
+                    paymentMethods.cash += order.paidTotal;
+                }
+            } catch (e) {
+                if (order.paidTotal > 0) paymentMethods.cash += order.paidTotal;
+            }
+        });
+
+        res.json({
+            totalOrders: todayCount,
+            totalRevenue: todayRevenue,
+            averageOrder: averageOrder,
+            allTimeRevenue: totalRevenue,
+            allTimeOrders: totalOrders,
+            topProducts: [],
+            dailyStats: [],
+            paymentMethods: paymentMethods
+        });
+    } catch (error) {
+        console.error(error);
+        res.json({
+            totalOrders: 0,
+            totalRevenue: 0,
+            averageOrder: 0,
+            allTimeRevenue: 0,
+            allTimeOrders: 0,
+            topProducts: [],
+            dailyStats: [],
+            paymentMethods: { cash: 0, credit: 0, debit: 0 } // Added paymentMethods to error response
+        });
+    }
+});
+
+
+// ============ AUTH (Basic Implementation) ============
+router.post('/auth/login', async (req, res) => {
+    const { username, password } = req.body;
+    console.log('[LOGIN] Request received for:', username);
+    try {
+        console.log('[LOGIN] Querying DB...');
+        const user = await prisma.user.findUnique({ where: { username } });
+        console.log('[LOGIN] DB Query done. User:', user ? 'found' : 'not found');
+
+        if (!user || !bcrypt.compareSync(password, user.password)) {
+            console.log('[LOGIN] Invalid credentials');
+            return res.status(401).json({ message: 'Invalid credentials' });
+        }
+
+        console.log('[LOGIN] Signing JWT...');
+        const token = jwt.sign({ id: user.id, username: user.username, role: user.role }, process.env.JWT_SECRET || 'secret', { expiresIn: '1d' });
+        console.log('[LOGIN] JWT Signed. Sending response.');
+
+        let parsedPermissions = null;
+        if (user.permissions) {
+            try {
+                parsedPermissions = typeof user.permissions === 'string' ? JSON.parse(user.permissions) : user.permissions;
+            } catch (e) {
+                console.error('Failed to parse permissions:', e);
+            }
+        }
+
+        res.json({
+            token,
+            user: {
+                id: user.id,
+                username: user.username,
+                role: user.role,
+                permissions: parsedPermissions
+            }
+        });
+    } catch (error) {
+        console.error('Login Error:', error);
+        res.status(500).json({ message: 'Login failed', error: String(error) });
+    }
+});
+
+router.post('/auth/register', async (req, res) => {
+    const { username, password, email } = req.body;
+    try {
+        const existingUser = await prisma.user.findUnique({ where: { username } });
+        if (existingUser) return res.status(400).json({ message: 'User exists' });
+
+        const hashedPassword = bcrypt.hashSync(password, 10);
+        const user = await prisma.user.create({
+            data: { username, password: hashedPassword, email }
+        });
+        res.json({ success: true, user: { id: user.id, username: user.username } });
+    } catch (error) {
+        res.status(500).json({ message: 'Registration failed' });
+    }
+});
+
+// ============ CUSTOMERS ============
+router.get('/customers', async (req, res) => {
+    try {
+        const customers = await prisma.customer.findMany();
+        res.json(customers);
+    } catch (error) {
+        res.status(500).json({ error: 'Failed to fetch customers' });
+    }
+});
+
+router.post('/customers', async (req, res) => {
+    try {
+        const customer = await prisma.customer.create({ data: req.body });
+        res.json(customer);
+    } catch (error) {
+        console.error(error);
+        res.status(500).json({ error: 'Failed to create customer' });
+    }
+});
+
+router.patch('/customers/:id', async (req, res) => {
+    try {
+        const { id } = req.params;
+        const customer = await prisma.customer.update({
+            where: { id },
+            data: req.body
+        });
+        res.json(customer);
+    } catch (error) {
+        res.status(500).json({ error: 'Failed to update customer' });
+    }
+});
+
+router.delete('/customers/:id', async (req, res) => {
+    try {
+        const { id } = req.params;
+        await prisma.customer.delete({ where: { id } });
+        res.json({ success: true });
+    } catch (error) {
+        res.status(500).json({ error: 'Failed to delete customer' });
+    }
+});
+
+
+// ============ PLACEHOLDERS (Prevent 404s) ============
+// ============ ORDERS ============
+router.get('/orders', async (req, res) => {
+    try {
+        const orders = await prisma.order.findMany();
+        res.json(orders);
+    } catch (e) { res.json([]) }
+});
+
+router.post('/orders', async (req, res) => {
+    const { tableNumber, items, total, customerId, customerName, sessionId, deliveryStatus, status } = req.body;
+    // items is expected to be an array of objects here, or a JSON string.
+    // Normalized input:
+    let orderItems: any[] = [];
+    if (typeof items === 'string') {
+        try { orderItems = JSON.parse(items); } catch (e) { }
+    } else {
+        orderItems = items || [];
+    }
+
+    try {
+        const result = await prisma.$transaction(async (tx) => {
+            // 1. Create Order
+            const order = await tx.order.create({
+                data: {
+                    tableNumber,
+                    items: JSON.stringify(orderItems), // Store with isTreat flags
+                    total, // Frontend should have calculated this correctly with isTreat=0
+                    status: status || 'pending',
+                    deliveryStatus: deliveryStatus || 'pending',
+                    customerId,
+                    customerName,
+                    sessionId
+                }
+            });
+
+            // 2. Update Inventory (Task 1 & 2)
+            for (const item of orderItems) {
+                // Assuming item.id is the Product ID.
+                // We need to find the linked Stock record.
+                // If the product doesn't exist or isn't linked, we might skip or try to find stock by name/id.
+                // For this implementation, we assume Product.stockId exists.
+
+                const product = await tx.product.findUnique({ where: { id: item.id } });
+
+                if (product && product.stockId) {
+                    await tx.stock.update({
+                        where: { id: product.stockId },
+                        data: {
+                            stock: {
+                                decrement: item.quantity // FIX: Deduct actual quantity (Task 1)
+                            }
+                        }
+                    });
+                }
+            }
+
+            // 3. Update Customer Stats if linked
+            if (customerId) {
+                await tx.customer.update({
+                    where: { id: customerId },
+                    data: {
+                        ordersCount: { increment: 1 },
+                        totalSpent: { increment: total },
+                        lastVisit: new Date().toISOString()
+                    }
+                });
+            }
+
+            return order;
+        });
+
+        res.json(result);
+    } catch (error) {
+        console.error("Create Order Error:", error);
+        res.status(500).json({ error: 'Failed to create order' });
+    }
+});
+
+router.patch('/orders/:id', async (req, res) => {
+    try {
+        const { id } = req.params;
+        const order = await prisma.order.update({
+            where: { id: parseInt(id) },
+            data: req.body
+        });
+        res.json(order);
+    } catch (error) {
+        res.status(500).json({ error: 'Failed to update order' });
+    }
+});
+
+router.delete('/orders/:id', async (req, res) => {
+    try {
+        const { id } = req.params;
+        await prisma.order.delete({
+            where: { id: parseInt(id) }
+        });
+        res.json({ success: true });
+    } catch (error) {
+        console.error("Delete Order Error:", error);
+        res.status(500).json({ error: 'Failed to delete order' });
+    }
+});
+
+router.post('/orders/:id/pay-selected', async (req, res) => {
+    const { id } = req.params;
+    const { selectedItems, paymentMethod } = req.body; // [{ id: string, quantity: number }], string
+
+    try {
+        console.log(`[BACKEND] pay-selected for order ${id}. Payload:`, JSON.stringify(selectedItems));
+        const order = await prisma.order.findUnique({ where: { id: parseInt(id) } });
+        if (!order) return res.status(404).json({ error: 'Order not found' });
+
+        let currentItems = JSON.parse(order.items) as any[];
+        let paidItems: any[] = [];
+        try {
+            paidItems = JSON.parse(order.paidItems || '[]');
+        } catch (e) { }
+
+        let paymentAmount = 0;
+
+        // Process each selected item
+        for (const selection of selectedItems) {
+            const itemIndex = currentItems.findIndex(i => i.id === selection.id);
+            if (itemIndex === -1) continue;
+
+            const item = currentItems[itemIndex];
+
+            // Validate: can't pay more than available
+            if (selection.quantity > item.quantity) {
+                return res.status(400).json({
+                    error: `Cannot pay ${selection.quantity} for ${item.name}, only ${item.quantity} available`
+                });
+            }
+
+            // Calculate payment amount for this item
+            const itemPayment = (item.isIkram ? 0 : item.price) * selection.quantity;
+            paymentAmount += itemPayment;
+
+            // Add to paid items record
+            let paidRecord = paidItems.find(p => p.id === selection.id);
+            if (!paidRecord) {
+                paidRecord = { ...item, quantity: 0, paidAt: new Date().toISOString() };
+                paidItems.push(paidRecord);
+            }
+            paidRecord.quantity += selection.quantity;
+            paidRecord.paidAt = new Date().toISOString();
+
+            // SUBTRACT from order items
+            item.quantity -= selection.quantity;
+
+            // Remove item from order if quantity is 0
+            if (item.quantity <= 0) {
+                currentItems.splice(itemIndex, 1);
+            }
+        }
+
+        // Recalculate order total (for remaining unpaid items)
+        const newTotal = currentItems.reduce((sum: number, i: any) =>
+            sum + ((i.isIkram ? 0 : i.price) * i.quantity), 0);
+
+        // Calculate total paid so far
+        const totalPaidAmount = (order.paidTotal || 0) + paymentAmount;
+
+        // Check if fully paid (no items left)
+        const isFullyPaid = currentItems.length === 0;
+
+        // Update Payment History
+        let payments = [];
+        try {
+            payments = JSON.parse(order.payments || '[]');
+        } catch (e) { }
+        payments.push({
+            amount: paymentAmount,
+            method: paymentMethod || 'Nakit',
+            timestamp: new Date().toISOString()
+        });
+
+        // Update Order
+        const finalOrder = await prisma.order.update({
+            where: { id: parseInt(id) },
+            data: {
+                items: JSON.stringify(currentItems),
+                paidItems: JSON.stringify(paidItems),
+                paidTotal: totalPaidAmount,
+                total: newTotal,
+                status: isFullyPaid ? 'tamamlandı' : order.status,
+                deliveryStatus: isFullyPaid ? 'completed' : order.deliveryStatus,
+                payments: JSON.stringify(payments)
+            }
+        });
+
+        res.json(finalOrder);
+
+    } catch (error) {
+        console.error(error);
+        res.status(500).json({ error: 'Payment failed' });
+    }
+});
+
+router.post('/orders/:id/pay-all', async (req, res) => {
+    const { id } = req.params;
+    try {
+        const order = await prisma.order.findUnique({ where: { id: parseInt(id) } });
+        if (!order) return res.status(404).json({ error: 'Order not found' });
+
+        const { paymentMethod } = req.body;
+        // Mark all items as paid
+        const items = JSON.parse(order.items);
+        const paidItems = items.map((i: any) => ({
+            ...i,
+            paidAt: new Date().toISOString()
+        }));
+
+        let payments = [];
+        try {
+            payments = JSON.parse(order.payments || '[]');
+        } catch (e) { }
+
+        const amountToPay = order.total - (order.paidTotal || 0);
+        payments.push({
+            amount: amountToPay,
+            method: paymentMethod || 'Nakit',
+            timestamp: new Date().toISOString()
+        });
+
+        const updatedOrder = await prisma.order.update({
+            where: { id: parseInt(id) },
+            data: {
+                items: '[]',
+                total: 0,
+                paidItems: JSON.stringify(paidItems),
+                paidTotal: order.total,
+                status: 'tamamlandı',
+                deliveryStatus: 'completed',
+                payments: JSON.stringify(payments)
+            }
+        });
+        res.json(updatedOrder);
+    } catch (e) {
+        console.error(e);
+        res.status(500).json({ error: 'Failed to pay all' })
+    }
+});
+
+router.patch('/orders/:id/confirm-delivery', async (req, res) => {
+    const { id } = req.params;
+    try {
+        const order = await prisma.order.update({
+            where: { id: parseInt(id) },
+            data: {
+                deliveryStatus: 'confirmed',
+                confirmedAt: new Date().toISOString()
+            }
+        });
+        res.json(order);
+    } catch (error) {
+        res.status(500).json({ error: 'Failed to confirm delivery' });
+    }
+});
+
+// ============ REQUESTS ============
+router.get('/requests', async (req, res) => {
+    try {
+        const requests = await prisma.request.findMany();
+        res.json(requests);
+    } catch (e) { res.json([]) }
+});
+
+router.post('/requests', async (req, res) => {
+    try {
+        let requestData = { ...req.body };
+        // Ensure items is a string (Prisma schema requirement)
+        if (requestData.items && typeof requestData.items !== 'string') {
+            requestData.items = JSON.stringify(requestData.items);
+        }
+
+        const request = await prisma.request.create({ data: requestData });
+        res.json(request);
+    } catch (e) {
+        console.error("FAILED TO CREATE REQUEST:", e);
+        res.status(500).json({ error: 'Failed to create request: ' + (e as Error).message });
+    }
+});
+
+router.patch('/requests/:id/acknowledge', async (req, res) => {
+    try {
+        const requestId = parseInt(req.params.id);
+        const request = await prisma.request.findUnique({ where: { id: requestId } });
+        if (!request) return res.status(404).json({ error: 'Request not found' });
+
+        // Update request status
+        const updatedRequest = await prisma.request.update({
+            where: { id: requestId },
+            data: { status: 'acknowledged', acknowledgedAt: new Date().toISOString() }
+        });
+
+        // Parse items from request
+        let requestItems = [];
+        try {
+            requestItems = JSON.parse(request.items);
+            if (!Array.isArray(requestItems)) throw new Error('Not an array');
+        } catch (e) {
+            // Fallback for string-wrapped-string issues or bad json
+            console.error("Failed to parse request items", request.items);
+            return res.json({ request, order: null });
+        }
+
+        // Find existing active order for this table
+        const activeOrder = await prisma.order.findFirst({
+            where: {
+                tableNumber: request.tableNumber,
+                status: { not: 'tamamlandı' }
+            }
+        });
+
+        let updatedOrder;
+
+        if (activeOrder) {
+            // Merge items
+            let existingItems = [];
+            try { existingItems = JSON.parse(activeOrder.items); } catch (e) { }
+
+            // Allow duplicates separately or merge quantities?
+            // Usually we append. If we merge quantities, we lose distinct item notes (if any).
+            // Let's standardise: if same ID and Price, merge quantity.
+            requestItems.forEach((newItem: any) => {
+                const existingIdx = existingItems.findIndex((i: any) => i.id === newItem.id && i.price === newItem.price);
+                if (existingIdx !== -1) {
+                    existingItems[existingIdx].quantity += newItem.quantity;
+                } else {
+                    existingItems.push(newItem);
+                }
+            });
+
+            const newTotal = existingItems.reduce((sum: number, i: any) => sum + (i.price * i.quantity), 0);
+
+            updatedOrder = await prisma.order.update({
+                where: { id: activeOrder.id },
+                data: {
+                    items: JSON.stringify(existingItems),
+                    total: newTotal
+                }
+            });
+        } else {
+            // Create new Order
+            const total = requestItems.reduce((sum: number, i: any) => sum + (i.price * i.quantity), 0);
+            updatedOrder = await prisma.order.create({
+                data: {
+                    tableNumber: request.tableNumber,
+                    items: request.items, // Use original JSON key
+                    total: total,
+                    status: 'hazırlanıyor', // Preparing
+                    customerId: request.customerId,
+                    customerName: request.customerName,
+                    sessionId: request.sessionId
+                }
+            });
+        }
+
+        res.json({ request: updatedRequest, order: updatedOrder });
+    } catch (e) {
+        console.error("Acknowledge Error:", e);
+        res.status(500).json({ error: 'Failed to acknowledge: ' + (e as Error).message });
+    }
+});
+
+router.patch('/requests/:id/decline', async (req, res) => {
+    try {
+        const request = await prisma.request.update({
+            where: { id: parseInt(req.params.id) },
+            data: { status: 'declined' }
+        });
+        res.json(request);
+    } catch (e) { res.status(500).json({ error: 'Failed to decline' }) }
+});
+
+router.get('/tables', async (req, res) => {
+    try {
+        const tables = await prisma.table.findMany();
+        res.json(tables);
+    } catch (e) { res.json([]) }
+});
+
+router.post('/tables/:number/activate', async (req, res) => {
+    try {
+        const number = parseInt(req.params.number);
+        // Upsert table if not exists, or update status
+        const table = await prisma.table.upsert({
+            where: { number },
+            update: { status: 'active', lastActive: new Date() },
+            create: { number, status: 'active', lastActive: new Date() }
+        });
+        res.json(table);
+    } catch (e) {
+        console.error(e);
+        res.status(500).json({ error: 'Failed to activate table' });
+    }
+});
+
+router.post('/tables/:number/deactivate', async (req, res) => {
+    try {
+        const number = parseInt(req.params.number);
+        const table = await prisma.table.update({
+            where: { number },
+            data: { status: 'available' }
+        });
+        res.json(table);
+    } catch (e) { res.status(500).json({ error: 'Failed to deactivate' }) }
+});
+
+// ============ BACKUPS ============
+router.get('/backups', (req, res) => {
+    const backupDir = path.join(process.cwd(), 'prisma/backup');
+    if (!fs.existsSync(backupDir)) {
+        return res.json([]);
+    }
+    const files = fs.readdirSync(backupDir).filter(f =>
+        f.endsWith('.sql') ||
+        f.endsWith('.db') ||
+        f.endsWith('.sqlite') ||
+        f.endsWith('.gz')
+    );
+    const backups = files.map(f => {
+        const stats = fs.statSync(path.join(backupDir, f));
+        return {
+            filename: f,
+            size: stats.size,
+            sizeFormatted: (stats.size / 1024 / 1024).toFixed(2) + ' MB',
+            date: stats.mtime.toISOString(),
+            dateFormatted: stats.mtime.toLocaleString()
+        };
+    });
+    res.json(backups);
+});
+
+router.post('/backups/create', async (req, res) => {
+    try {
+        const { exec } = await import('child_process');
+        const backupDir = path.join(process.cwd(), 'prisma/backup');
+        if (!fs.existsSync(backupDir)) fs.mkdirSync(backupDir, { recursive: true });
+
+        const filename = `backup-${Date.now()}.sql`;
+        const filepath = path.join(backupDir, filename);
+
+        // Postgres dump command
+        const dbUrl = process.env.DATABASE_URL;
+        if (!dbUrl) return res.status(500).json({ error: 'No DB URL' });
+
+        const cmd = `pg_dump "${dbUrl}" > "${filepath}"`;
+
+        exec(cmd, (error, stdout, stderr) => {
+            if (error) {
+                console.error(`Backup error: ${error}`);
+                return res.status(500).json({ error: 'Backup failed' });
+            }
+            res.json({ success: true, filename, message: 'Backup created' });
+        });
+    } catch (error) {
+        res.status(500).json({ error: 'Failed to create backup' });
+    }
+});
+
+router.post('/backups/restore', async (req, res) => {
+    try {
+        const { filename } = req.body;
+        const backupDir = path.join(process.cwd(), 'prisma/backup');
+        const filepath = path.join(backupDir, filename);
+
+        if (!fs.existsSync(filepath)) return res.status(404).json({ error: 'File not found' });
+
+        if (filename.includes('sqlite')) {
+            // SQLite to Postgres Migration
+            const { restoreSqliteBackup } = await import('./app/services/migration');
+            await restoreSqliteBackup(filepath);
+            return res.json({ success: true, message: 'SQLite backup migrated to PostgreSQL successfully.' });
+        }
+
+        const { exec } = await import('child_process');
+        let dbUrl = process.env.DATABASE_URL || '';
+
+        // Strip query parameters for PSQL compatibility (e.g. ?schema=public)
+        if (dbUrl && dbUrl.includes('?')) {
+            dbUrl = dbUrl.split('?')[0];
+        }
+
+        let cmd = '';
+        if (filename.endsWith('.gz')) {
+            cmd = `zcat "${filepath}" | psql "${dbUrl}"`;
+        } else {
+            cmd = `psql "${dbUrl}" < "${filepath}"`;
+        }
+
+        console.log(`[RESTORE] Executing: ${cmd}`);
+
+        exec(cmd, (error, stdout, stderr) => {
+            if (error) {
+                console.error(`Restore error: ${error}`);
+                console.error(`Restore Stderr: ${stderr}`);
+                return res.status(500).json({ error: 'Restore failed', details: stderr });
+            }
+            res.json({ success: true, message: 'Restored successfully' });
+        });
+
+    } catch (error) {
+        console.error("Restore Exception:", error);
+        res.status(500).json({ error: 'Restore failed' });
+    }
+});
+
+router.get('/api/users', async (req, res) => {
+    try {
+        const users = await prisma.user.findMany({ select: { id: true, username: true, email: true, role: true, permissions: true } });
+        res.json(users);
+    } catch (e) {
+        res.status(500).json({ error: 'Failed to fetch users' });
+    }
+});
+
+router.post('/api/users', async (req, res) => {
+    try {
+        const { username, password, role, permissions } = req.body;
+        // Check if user exists
+        const existing = await prisma.user.findUnique({ where: { username } });
+        if (existing) return res.status(400).json({ error: 'User already exists' });
+
+        const hashedPassword = bcrypt.hashSync(password, 10);
+        const user = await prisma.user.create({
+            data: {
+                username,
+                password: hashedPassword,
+                role: role || 'admin',
+                permissions: permissions ? JSON.stringify(permissions) : null
+            }
+        });
+        console.log(`[BACKEND] User created successfully: ${user.username}`);
+        res.json({ success: true, user: { id: user.id, username: user.username } });
+    } catch (e) {
+        console.error("Create User Error:", e);
+        res.status(500).json({ error: 'Failed to create user' });
+    }
+});
+
+export default router;

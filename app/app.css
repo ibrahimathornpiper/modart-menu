@@ -1,0 +1,26 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Quicksand", ui-sans-serif, system-ui, sans-serif,
+    "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
+  --color-brand-primary: #bb7125;
+  --color-brand-secondary: #ffefae;
+  --color-brand-cream: #fffdf5;
+  /* Very light version of secondary for backgrounds */
+  --color-text-main: #2c1a0b;
+  /* Dark brown for text instead of black */
+}
+
+html,
+body {
+  @apply bg-brand-cream text-text-main;
+}
+
+@utility no-scrollbar {
+  &::-webkit-scrollbar {
+    display: none;
+  }
+
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}

@@ -1,0 +1,12 @@
+DirectoryIndex disabled
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    
+    # Proxy WebSocket connections (for Vite HMR)
+    RewriteCond %{HTTP:Upgrade} =websocket [NC]
+    RewriteRule ^(.*)$ ws://localhost:3001/$1 [P,L]
+    
+    # Proxy all other requests to HTTP
+    RewriteCond %{HTTP:Upgrade} !=websocket [NC]
+    RewriteRule ^(.*)$ http://localhost:3001/$1 [P,L]
+</IfModule>
