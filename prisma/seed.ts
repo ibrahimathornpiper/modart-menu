@@ -7,13 +7,27 @@ const prisma = new PrismaClient()
 async function main() {
     // Create Admin User
     const hashedPassword = await bcrypt.hash('admin123', 10)
+    const adminPermissions = {
+        dashboard: { read: true, write: true },
+        analytics: { read: true, write: true },
+        pos: { read: true, write: true },
+        inventory: { read: true, write: true },
+        customers: { read: true, write: true },
+        campaigns: { read: true, write: true },
+        settings: { read: true, write: true },
+        content: { read: true, write: true },
+        backup: { read: true, write: true },
+    };
     await prisma.user.upsert({
         where: { username: 'admin' },
-        update: {},
+        update: {
+            permissions: JSON.stringify(adminPermissions),
+        },
         create: {
             username: 'admin',
             password: hashedPassword,
-            role: 'admin'
+            role: 'admin',
+            permissions: JSON.stringify(adminPermissions),
         }
     })
 
