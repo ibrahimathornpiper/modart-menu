@@ -9,12 +9,17 @@ services:
       - DATABASE_URL=${DATABASE_URL}
       - JWT_SECRET=${JWT_SECRET}
       - ENCRYPTION_KEY=${ENCRYPTION_KEY}
-    command: npm run server
+    command: npm run server:dev
     volumes:
-      - ./.env:/app/.env
-      - ./prisma:/app/prisma
-      - ./public/uploads:/app/public/uploads
+      - .:/app
+      - /app/node_modules
     restart: always
+    develop:
+      watch:
+        - action: rebuild
+          path: ./package.json
+        - action: rebuild
+          path: ./Dockerfile
 
   # === FRONTEND ===
   frontend:
@@ -27,10 +32,17 @@ services:
     environment:
       - NODE_OPTIONS=--dns-result-order=ipv4first
     volumes:
-      - ./public/uploads:/app/public/uploads
+      - .:/app
+      - /app/node_modules
     restart: always
     depends_on:
       - backend
+    develop:
+      watch:
+        - action: rebuild
+          path: ./package.json
+        - action: rebuild
+          path: ./Dockerfile
 
   # === DATABASE ===
   postgres:

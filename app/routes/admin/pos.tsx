@@ -509,29 +509,34 @@ export default function POSPage() {
     const payAllItems = async () => {
         if (!selectedTable) return;
 
-        if (!confirm('Tüm siparişler ödenecek ve masa kapatılacak. Emin misiniz?')) return;
-
         setPayingAll(true);
         try {
             if (selectedTable.activeOrderId) {
                 await ordersAPI.payAll(selectedTable.activeOrderId, selectedPaymentMethod);
             }
 
-            // Deactivate table
-            await tablesAPI.deactivate(selectedTable.id);
+            // After payment, ask if they want to close the table
+            if (confirm('Ödeme alındı. Masayı kapamak ister misiniz?')) {
+                // Deactivate table
+                await tablesAPI.deactivate(selectedTable.id);
 
-            // Clear any pending requests
-            if (selectedTable.pendingRequests && selectedTable.pendingRequests.length > 0) {
-                await Promise.all(selectedTable.pendingRequests.map(r => requestsAPI.decline(r.id)));
+                // Clear any pending requests
+                if (selectedTable.pendingRequests && selectedTable.pendingRequests.length > 0) {
+                    await Promise.all(selectedTable.pendingRequests.map(r => requestsAPI.decline(r.id)));
+                }
+
+                // Update local state
+                setTables(prev => prev.map(t =>
+                    t.id === selectedTable.id ? { ...t, status: 'empty', items: [], paidItems: [], paidTotal: 0, startTime: undefined, alert: undefined, activeOrderId: undefined, pendingRequests: [] } : t
+                ));
+                setSelectedTableId(null);
+                setSelectedItemIds(new Set());
+                setPaymentQuantities({});
+            } else {
+                // If not closing, just refresh the data to show paid items
+                await loadData();
             }
 
-            // Update local state
-            setTables(prev => prev.map(t =>
-                t.id === selectedTable.id ? { ...t, status: 'empty', items: [], paidItems: [], paidTotal: 0, startTime: undefined, alert: undefined, activeOrderId: undefined, pendingRequests: [] } : t
-            ));
-            setSelectedTableId(null);
-            setSelectedItemIds(new Set());
-            setPaymentQuantities({});
         } catch (error) {
             alert('Toplu ödeme işlemi başarısız: ' + (error as Error).message);
         } finally {

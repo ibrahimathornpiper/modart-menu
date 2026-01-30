@@ -7,6 +7,7 @@
     "dev": "react-router dev",
     "start": "react-router-serve ./build/server/index.js",
     "server": "npx tsx server.ts",
+    "server:dev": "nodemon --watch './**/*.{ts,tsx}' --exec 'tsx' server.ts",
     "typecheck": "react-router typegen && tsc"
   },
   "dependencies": {
@@ -46,7 +47,8 @@
     "tailwindcss": "^4.1.18",
     "typescript": "^5.9.2",
     "vite": "^7.1.7",
-    "vite-tsconfig-paths": "^5.1.4"
+    "vite-tsconfig-paths": "^5.1.4",
+    "nodemon": "^3.1.0"
   },
   "prisma": {
     "seed": "npx tsx prisma/seed.ts"
