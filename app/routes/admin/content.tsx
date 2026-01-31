@@ -267,6 +267,55 @@ export default function ContentPage() {
         setSelectedRegistrationIds(newSet);
     };
 
+    const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>, fieldName: string = 'image') => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+
+        const formData = new FormData();
+        formData.append('image', file);
+
+        try {
+            const response = await fetch('/api/upload', {
+                method: 'POST',
+                body: formData
+            });
+
+            if (!response.ok) throw new Error('Upload failed');
+
+            const data = await response.json();
+
+            if (activeTab === 'menu') {
+                if (isEditModalOpen && editingItem) {
+                    setEditingItem((prev: any) => ({ ...prev, [fieldName]: data.url }));
+                } else if (isAddModalOpen) {
+                    setNewItem((prev: any) => ({ ...prev, [fieldName]: data.url }));
+                }
+            } else if (isWorkshopModalOpen) {
+                if (editingWorkshop) {
+                    // Direct update not supported in this simplistic handler for workshop, specialized below
+                    setNewWorkshop((prev: any) => ({ ...prev, [fieldName]: data.url }));
+                } else {
+                    setNewWorkshop((prev: any) => ({ ...prev, [fieldName]: data.url }));
+                }
+            }
+        } catch (error) {
+            console.error('Upload error:', error);
+            alert('Fotoğraf yüklenemedi: ' + (error as Error).message);
+        }
+    };
+
+    const handleRegistrationUpdate = async (regId: number, field: string, value: any) => {
+        try {
+            await workshopsAPI.updateRegistration(editingWorkshop.id, regId, { [field]: value });
+            // Optimistic update
+            setRegistrations(prev => prev.map(r => r.id === regId ? { ...r, [field]: value } : r));
+        } catch (error) {
+            console.error('Failed to update registration', error);
+            alert('Güncelleme başarısız');
+        }
+    };
+
+
     const handleSaveWorkshop = async (e: React.FormEvent) => {
         e.preventDefault();
 
@@ -288,9 +337,16 @@ export default function ContentPage() {
             } else {
                 // Create new workshop(s)
                 const baseDate = new Date(newWorkshop.date || selectedDate || new Date());
+
+                // Monthly Workshop Logic: Force 4 weeks (1 month)
+                let finalFrequency = newWorkshop.frequency || 'once';
+                if (newWorkshop.type === 'monthly') {
+                    finalFrequency = 'weekly';
+                }
+
                 const frequencies: Record<string, number> = {
                     'once': 1,
-                    'weekly': 3,
+                    'weekly': newWorkshop.type === 'monthly' ? 4 : 3, // 4 sessions for monthly package
                     'biweekly': 3,
                     'triweekly': 3
                 };
@@ -301,8 +357,11 @@ export default function ContentPage() {
                     'triweekly': 21
                 };
 
-                const count = frequencies[newWorkshop.frequency || 'once'] || 1;
-                const interval = intervals[newWorkshop.frequency || 'once'] || 0;
+                const count = frequencies[finalFrequency] || 1;
+                const interval = intervals[finalFrequency] || 0;
+
+                // Generate Group ID for recurring/monthly workshops
+                const groupId = count > 1 ? `grp_${Date.now()}_${Math.random().toString(36).substr(2, 9)}` : undefined;
 
                 for (let i = 0; i < count; i++) {
                     const repeatDate = new Date(baseDate);
@@ -318,7 +377,8 @@ export default function ContentPage() {
                         enrolled: 0,
                         status: newWorkshop.status || 'active',
                         type: newWorkshop.type,
-                        image: newWorkshop.image || 'https://images.unsplash.com/photo-1495474472287-4d71bcdd2085?w=800'
+                        image: newWorkshop.image || 'https://images.unsplash.com/photo-1495474472287-4d71bcdd2085?w=800',
+                        groupId
                     });
                 }
 
@@ -1358,13 +1418,22 @@ export default function ContentPage() {
 
                                 <div>
                                     <label className="block text-sm font-medium text-gray-700 mb-1">ÜRÜN FOTOĞRAFI</label>
-                                    <div className="border-2 border-dashed border-gray-300 rounded-xl p-8 flex flex-col items-center justify-center text-center cursor-pointer hover:bg-gray-50 transition-colors group">
-                                        <div className="w-12 h-12 bg-gray-100 rounded-full flex items-center justify-center mb-3 text-gray-400 group-hover:scale-110 transition-transform">
+                                    <label className="border-2 border-dashed border-gray-300 rounded-xl p-8 flex flex-col items-center justify-center text-center cursor-pointer hover:bg-gray-50 transition-colors group relative overflow-hidden">
+                                        <input
+                                            type="file"
+                                            className="hidden"
+                                            accept="image/*"
+                                            onChange={(e) => handleImageUpload(e, 'image')}
+                                        />
+                                        {newItem.image && newItem.image.startsWith('/uploads') ? (
+                                            <img src={newItem.image} alt="Preview" className="absolute inset-0 w-full h-full object-cover opacity-50 group-hover:opacity-40 transition-opacity" />
+                                        ) : null}
+                                        <div className="w-12 h-12 bg-gray-100 rounded-full flex items-center justify-center mb-3 text-gray-400 group-hover:scale-110 transition-transform z-10">
                                             <HiOutlinePhoto className="w-6 h-6" />
                                         </div>
-                                        <span className="text-brand-primary font-medium text-sm">Fotoğraf yüklemek için tıklayın</span>
-                                        <span className="text-gray-400 text-xs mt-1">JPG, PNG, GIF, WEBP (maks. 5MB)</span>
-                                    </div>
+                                        <span className="text-brand-primary font-medium text-sm z-10">Fotoğraf yüklemek için tıklayın</span>
+                                        <span className="text-gray-400 text-xs mt-1 z-10">JPG, PNG, GIF, WEBP (maks. 5MB)</span>
+                                    </label>
                                 </div>
 
                                 <button
@@ -1542,13 +1611,22 @@ export default function ContentPage() {
 
                                 <div>
                                     <label className="block text-sm font-medium text-gray-700 mb-1">ÜRÜN FOTOĞRAFI</label>
-                                    <div className="border-2 border-dashed border-gray-300 rounded-xl p-8 flex flex-col items-center justify-center text-center cursor-pointer hover:bg-gray-50 transition-colors group">
-                                        <div className="w-12 h-12 bg-gray-100 rounded-full flex items-center justify-center mb-3 text-gray-400 group-hover:scale-110 transition-transform">
+                                    <label className="border-2 border-dashed border-gray-300 rounded-xl p-8 flex flex-col items-center justify-center text-center cursor-pointer hover:bg-gray-50 transition-colors group relative overflow-hidden">
+                                        <input
+                                            type="file"
+                                            className="hidden"
+                                            accept="image/*"
+                                            onChange={(e) => handleImageUpload(e, 'image')}
+                                        />
+                                        {editingItem.image && editingItem.image.startsWith('/uploads') ? (
+                                            <img src={editingItem.image} alt="Preview" className="absolute inset-0 w-full h-full object-cover opacity-50 group-hover:opacity-40 transition-opacity" />
+                                        ) : null}
+                                        <div className="w-12 h-12 bg-gray-100 rounded-full flex items-center justify-center mb-3 text-gray-400 group-hover:scale-110 transition-transform z-10">
                                             <HiOutlinePhoto className="w-6 h-6" />
                                         </div>
-                                        <span className="text-brand-primary font-medium text-sm">Yeni fotoğraf yüklemek için tıklayın</span>
-                                        <span className="text-gray-400 text-xs mt-1">JPG, PNG, GIF, WEBP (maks. 5MB)</span>
-                                    </div>
+                                        <span className="text-brand-primary font-medium text-sm z-10">Yeni fotoğraf yüklemek için tıklayın</span>
+                                        <span className="text-gray-400 text-xs mt-1 z-10">JPG, PNG, GIF, WEBP (maks. 5MB)</span>
+                                    </label>
                                 </div>
 
                                 <button
@@ -1776,13 +1854,22 @@ export default function ContentPage() {
 
                                         <div>
                                             <label className="block text-sm font-medium text-gray-700 mb-1">ATÖLYE FOTOĞRAFI</label>
-                                            <div className="border-2 border-dashed border-gray-300 rounded-xl p-8 flex flex-col items-center justify-center text-center cursor-pointer hover:bg-gray-50 transition-colors group">
-                                                <div className="w-12 h-12 bg-gray-100 rounded-full flex items-center justify-center mb-3 text-gray-400 group-hover:scale-110 transition-transform">
+                                            <label className="border-2 border-dashed border-gray-300 rounded-xl p-8 flex flex-col items-center justify-center text-center cursor-pointer hover:bg-gray-50 transition-colors group relative overflow-hidden">
+                                                <input
+                                                    type="file"
+                                                    className="hidden"
+                                                    accept="image/*"
+                                                    onChange={(e) => handleImageUpload(e, 'image')}
+                                                />
+                                                {newWorkshop.image && newWorkshop.image.startsWith('/uploads') ? (
+                                                    <img src={newWorkshop.image} alt="Preview" className="absolute inset-0 w-full h-full object-cover opacity-50 group-hover:opacity-40 transition-opacity" />
+                                                ) : null}
+                                                <div className="w-12 h-12 bg-gray-100 rounded-full flex items-center justify-center mb-3 text-gray-400 group-hover:scale-110 transition-transform z-10">
                                                     <HiOutlinePhoto className="w-6 h-6" />
                                                 </div>
-                                                <span className="text-brand-primary font-medium text-sm">Fotoğraf yüklemek için tıklayın</span>
-                                                <span className="text-gray-400 text-xs mt-1">JPG, PNG, GIF, WEBP (maks. 5MB)</span>
-                                            </div>
+                                                <span className="text-brand-primary font-medium text-sm z-10">Fotoğraf yüklemek için tıklayın</span>
+                                                <span className="text-gray-400 text-xs mt-1 z-10">JPG, PNG, GIF, WEBP (maks. 5MB)</span>
+                                            </label>
                                         </div>
 
                                         <button
@@ -1866,17 +1953,45 @@ export default function ContentPage() {
                                                                 </div>
                                                             </div>
                                                         </div>
-                                                        <div className="flex items-center gap-4">
-                                                            <div className="text-xs font-bold text-brand-primary bg-brand-primary/5 px-2 py-1 rounded">
-                                                                {reg.guestCount} Kişi
-                                                            </div>
-                                                            <button
-                                                                onClick={() => handleRemoveRegistration(reg.id)}
-                                                                className="p-2 text-gray-400 hover:text-red-500 transition-colors"
-                                                            >
-                                                                <HiOutlineTrash className="w-5 h-5" />
-                                                            </button>
+                                                        <div className="flex items-center gap-6 mr-4">
+                                                            {/* Attendance Checkbox */}
+                                                            <label className="flex items-center gap-2 cursor-pointer group/chk">
+                                                                <div className={`w-5 h-5 rounded border flex items-center justify-center transition-colors ${reg.attended ? 'bg-green-500 border-green-500 text-white' : 'border-gray-300 bg-white group-hover/chk:border-green-400'}`}>
+                                                                    {reg.attended && <HiOutlineCheck className="w-3.5 h-3.5" />}
+                                                                </div>
+                                                                <input
+                                                                    type="checkbox"
+                                                                    className="hidden"
+                                                                    checked={!!reg.attended}
+                                                                    onChange={(e) => handleRegistrationUpdate(reg.id, 'attended', e.target.checked)}
+                                                                />
+                                                                <span className={`text-sm font-medium ${reg.attended ? 'text-green-700' : 'text-gray-500'}`}>Katıldı</span>
+                                                            </label>
+
+                                                            {/* Paid Checkbox */}
+                                                            <label className="flex items-center gap-2 cursor-pointer group/chk">
+                                                                <div className={`w-5 h-5 rounded border flex items-center justify-center transition-colors ${reg.paid ? 'bg-blue-500 border-blue-500 text-white' : 'border-gray-300 bg-white group-hover/chk:border-blue-400'}`}>
+                                                                    {reg.paid && <HiOutlineCheck className="w-3.5 h-3.5" />}
+                                                                </div>
+                                                                <input
+                                                                    type="checkbox"
+                                                                    className="hidden"
+                                                                    checked={!!reg.paid}
+                                                                    onChange={(e) => handleRegistrationUpdate(reg.id, 'paid', e.target.checked)}
+                                                                />
+                                                                <span className={`text-sm font-medium ${reg.paid ? 'text-blue-700' : 'text-gray-500'}`}>Ödedi</span>
+                                                            </label>
                                                         </div>
+
+                                                        <div className="text-xs font-bold text-brand-primary bg-brand-primary/5 px-2 py-1 rounded">
+                                                            {reg.guestCount} Kişi
+                                                        </div>
+                                                        <button
+                                                            onClick={() => handleRemoveRegistration(reg.id)}
+                                                            className="p-2 text-gray-400 hover:text-red-500 transition-colors"
+                                                        >
+                                                            <HiOutlineTrash className="w-5 h-5" />
+                                                        </button>
                                                     </div>
                                                 ))}
                                             </div>
@@ -1908,210 +2023,215 @@ export default function ContentPage() {
                     </div>
                 )
             }
+
             {/* User Selection Modal (Existing Customers) */}
-            {isUserSelectionModalOpen && (
-                <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-[70] flex items-center justify-center p-4">
-                    <div className="bg-white rounded-2xl w-full max-w-2xl shadow-2xl overflow-hidden flex flex-col h-[600px]">
-                        <div className="p-6 border-b border-gray-100 flex justify-between items-center">
-                            <div>
-                                <h3 className="text-xl font-bold text-gray-900">KATILIMCI EKLE</h3>
-                                <p className="text-sm text-gray-500">Kayıtlı kullanıcılar arasından seçim yapın</p>
+            {
+                isUserSelectionModalOpen && (
+                    <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-[70] flex items-center justify-center p-4">
+                        <div className="bg-white rounded-2xl w-full max-w-2xl shadow-2xl overflow-hidden flex flex-col h-[600px]">
+                            <div className="p-6 border-b border-gray-100 flex justify-between items-center">
+                                <div>
+                                    <h3 className="text-xl font-bold text-gray-900">KATILIMCI EKLE</h3>
+                                    <p className="text-sm text-gray-500">Kayıtlı kullanıcılar arasından seçim yapın</p>
+                                </div>
+                                <div className="flex items-center gap-3">
+                                    <button
+                                        onClick={() => {
+                                            setIsUserSelectionModalOpen(false);
+                                            setIsAddParticipantModalOpen(true);
+                                            setMultiParticipants([{ name: '', phone: '', email: '' }]);
+                                        }}
+                                        className="px-4 py-2 bg-brand-primary/10 text-brand-primary rounded-lg text-sm font-bold hover:bg-brand-primary/20 transition-colors"
+                                    >
+                                        Yeni Katılımcı Girişi
+                                    </button>
+                                    <button onClick={() => setIsUserSelectionModalOpen(false)} className="text-gray-400 hover:text-gray-600">
+                                        <HiOutlineXMark className="w-6 h-6" />
+                                    </button>
+                                </div>
                             </div>
-                            <div className="flex items-center gap-3">
+
+                            <div className="p-4 border-b border-gray-50 bg-gray-50/50">
+                                <div className="relative">
+                                    <HiOutlineMagnifyingGlass className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 w-5 h-5" />
+                                    <input
+                                        type="text"
+                                        placeholder="Kullanıcı ara (isim, email, telefon)..."
+                                        className="w-full pl-10 pr-4 py-2 bg-white border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-primary/50 text-sm"
+                                        value={userSearchQuery}
+                                        onChange={e => setUserSearchQuery(e.target.value)}
+                                    />
+                                </div>
+                            </div>
+
+                            <div className="flex-1 overflow-y-auto p-2">
+                                <div className="divide-y divide-gray-50">
+                                    {customers
+                                        .filter(c =>
+                                            c.name.toLowerCase().includes(userSearchQuery.toLowerCase()) ||
+                                            c.email.toLowerCase().includes(userSearchQuery.toLowerCase()) ||
+                                            (c.phone && c.phone.includes(userSearchQuery))
+                                        )
+                                        .map(customer => (
+                                            <div key={customer.id} className="flex items-center gap-3 p-3 hover:bg-gray-50 rounded-xl transition-colors group">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={selectedCustomerIds.has(customer.id)}
+                                                    onChange={() => toggleCustomerSelection(customer.id)}
+                                                    className="w-5 h-5 rounded border-gray-300 text-brand-primary focus:ring-brand-primary cursor-pointer"
+                                                />
+                                                <div className="w-10 h-10 bg-gray-100 rounded-full flex items-center justify-center font-bold text-gray-500 group-hover:bg-brand-primary/10 group-hover:text-brand-primary transition-colors">
+                                                    {customer.name.charAt(0)}
+                                                </div>
+                                                <div className="flex-1 min-w-0">
+                                                    <div className="font-bold text-sm text-gray-900 truncate">{customer.name}</div>
+                                                    <div className="flex flex-col sm:flex-row sm:gap-4">
+                                                        <div className="text-[11px] text-gray-500 truncate">{customer.email}</div>
+                                                        <div className="text-[11px] text-gray-500">{customer.phone || '-'}</div>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        ))
+                                    }
+                                </div>
+                            </div>
+
+                            <div className="p-6 border-t border-gray-100 flex justify-end gap-3 bg-gray-50/50">
                                 <button
-                                    onClick={() => {
-                                        setIsUserSelectionModalOpen(false);
-                                        setIsAddParticipantModalOpen(true);
-                                        setMultiParticipants([{ name: '', phone: '', email: '' }]);
-                                    }}
-                                    className="px-4 py-2 bg-brand-primary/10 text-brand-primary rounded-lg text-sm font-bold hover:bg-brand-primary/20 transition-colors"
+                                    onClick={() => setIsUserSelectionModalOpen(false)}
+                                    className="px-6 py-2 text-gray-600 font-bold hover:text-gray-800 transition-colors"
                                 >
-                                    Yeni Katılımcı Girişi
+                                    İPTAL
                                 </button>
-                                <button onClick={() => setIsUserSelectionModalOpen(false)} className="text-gray-400 hover:text-gray-600">
+                                <button
+                                    onClick={handleAddExistingCustomers}
+                                    disabled={selectedCustomerIds.size === 0}
+                                    className={`px-8 py-2 rounded-xl font-bold shadow-lg transition-all ${selectedCustomerIds.size > 0
+                                        ? 'bg-brand-primary text-white shadow-brand-primary/20 hover:scale-105 active:scale-95'
+                                        : 'bg-gray-200 text-gray-400 cursor-not-allowed shadow-none'
+                                        }`}
+                                >
+                                    EKLE ({selectedCustomerIds.size})
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                )
+            }
+
+            {/* New Participant Modal (Dynamic) */}
+            {
+                isAddParticipantModalOpen && (
+                    <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-[70] flex items-center justify-center p-4">
+                        <div className="bg-white rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+                            <div className="p-6 border-b border-gray-100 flex justify-between items-center">
+                                <div>
+                                    <h3 className="text-xl font-bold text-gray-900">YENİ KATILIMCI GİRİŞİ</h3>
+                                    <p className="text-sm text-gray-500">Katılımcı bilgilerini sisteme kaydedin</p>
+                                </div>
+                                <button onClick={() => setIsAddParticipantModalOpen(false)} className="text-gray-400 hover:text-gray-600">
                                     <HiOutlineXMark className="w-6 h-6" />
                                 </button>
                             </div>
-                        </div>
 
-                        <div className="p-4 border-b border-gray-50 bg-gray-50/50">
-                            <div className="relative">
-                                <HiOutlineMagnifyingGlass className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 w-5 h-5" />
-                                <input
-                                    type="text"
-                                    placeholder="Kullanıcı ara (isim, email, telefon)..."
-                                    className="w-full pl-10 pr-4 py-2 bg-white border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-primary/50 text-sm"
-                                    value={userSearchQuery}
-                                    onChange={e => setUserSearchQuery(e.target.value)}
-                                />
-                            </div>
-                        </div>
-
-                        <div className="flex-1 overflow-y-auto p-2">
-                            <div className="divide-y divide-gray-50">
-                                {customers
-                                    .filter(c =>
-                                        c.name.toLowerCase().includes(userSearchQuery.toLowerCase()) ||
-                                        c.email.toLowerCase().includes(userSearchQuery.toLowerCase()) ||
-                                        (c.phone && c.phone.includes(userSearchQuery))
-                                    )
-                                    .map(customer => (
-                                        <div key={customer.id} className="flex items-center gap-3 p-3 hover:bg-gray-50 rounded-xl transition-colors group">
-                                            <input
-                                                type="checkbox"
-                                                checked={selectedCustomerIds.has(customer.id)}
-                                                onChange={() => toggleCustomerSelection(customer.id)}
-                                                className="w-5 h-5 rounded border-gray-300 text-brand-primary focus:ring-brand-primary cursor-pointer"
-                                            />
-                                            <div className="w-10 h-10 bg-gray-100 rounded-full flex items-center justify-center font-bold text-gray-500 group-hover:bg-brand-primary/10 group-hover:text-brand-primary transition-colors">
-                                                {customer.name.charAt(0)}
-                                            </div>
-                                            <div className="flex-1 min-w-0">
-                                                <div className="font-bold text-sm text-gray-900 truncate">{customer.name}</div>
-                                                <div className="flex flex-col sm:flex-row sm:gap-4">
-                                                    <div className="text-[11px] text-gray-500 truncate">{customer.email}</div>
-                                                    <div className="text-[11px] text-gray-500">{customer.phone || '-'}</div>
-                                                </div>
-                                            </div>
-                                        </div>
-                                    ))
-                                }
-                            </div>
-                        </div>
-
-                        <div className="p-6 border-t border-gray-100 flex justify-end gap-3 bg-gray-50/50">
-                            <button
-                                onClick={() => setIsUserSelectionModalOpen(false)}
-                                className="px-6 py-2 text-gray-600 font-bold hover:text-gray-800 transition-colors"
-                            >
-                                İPTAL
-                            </button>
-                            <button
-                                onClick={handleAddExistingCustomers}
-                                disabled={selectedCustomerIds.size === 0}
-                                className={`px-8 py-2 rounded-xl font-bold shadow-lg transition-all ${selectedCustomerIds.size > 0
-                                    ? 'bg-brand-primary text-white shadow-brand-primary/20 hover:scale-105 active:scale-95'
-                                    : 'bg-gray-200 text-gray-400 cursor-not-allowed shadow-none'
-                                    }`}
-                            >
-                                EKLE ({selectedCustomerIds.size})
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            )}
-
-            {/* New Participant Modal (Dynamic) */}
-            {isAddParticipantModalOpen && (
-                <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-[70] flex items-center justify-center p-4">
-                    <div className="bg-white rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
-                        <div className="p-6 border-b border-gray-100 flex justify-between items-center">
-                            <div>
-                                <h3 className="text-xl font-bold text-gray-900">YENİ KATILIMCI GİRİŞİ</h3>
-                                <p className="text-sm text-gray-500">Katılımcı bilgilerini sisteme kaydedin</p>
-                            </div>
-                            <button onClick={() => setIsAddParticipantModalOpen(false)} className="text-gray-400 hover:text-gray-600">
-                                <HiOutlineXMark className="w-6 h-6" />
-                            </button>
-                        </div>
-
-                        <div className="p-6 border-b border-gray-50 bg-gray-50/30">
-                            <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-2">KİŞİ SAYISI</label>
-                            <div className="flex items-center gap-4">
-                                <input
-                                    type="number"
-                                    min="1"
-                                    required
-                                    className="w-24 px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-primary/50 font-bold"
-                                    value={multiParticipants.length}
-                                    onChange={e => {
-                                        const count = parseInt(e.target.value) || 1;
-                                        const newParticipants = [...multiParticipants];
-                                        if (count > multiParticipants.length) {
-                                            for (let i = multiParticipants.length; i < count; i++) {
-                                                newParticipants.push({ name: '', phone: '', email: '' });
+                            <div className="p-6 border-b border-gray-50 bg-gray-50/30">
+                                <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-2">KİŞİ SAYISI</label>
+                                <div className="flex items-center gap-4">
+                                    <input
+                                        type="number"
+                                        min="1"
+                                        required
+                                        className="w-24 px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-primary/50 font-bold"
+                                        value={multiParticipants.length}
+                                        onChange={e => {
+                                            const count = parseInt(e.target.value) || 1;
+                                            const newParticipants = [...multiParticipants];
+                                            if (count > multiParticipants.length) {
+                                                for (let i = multiParticipants.length; i < count; i++) {
+                                                    newParticipants.push({ name: '', phone: '', email: '' });
+                                                }
+                                            } else {
+                                                newParticipants.length = count;
                                             }
-                                        } else {
-                                            newParticipants.length = count;
-                                        }
-                                        setMultiParticipants(newParticipants);
-                                    }}
-                                />
-                                <span className="text-sm text-gray-500 italic">Girilen kişi sayısına göre form alanları güncellenir.</span>
-                            </div>
-                        </div>
-
-                        <form onSubmit={handleAddParticipant} className="flex-1 overflow-y-auto p-6 space-y-8">
-                            {multiParticipants.map((p, index) => (
-                                <div key={index} className="space-y-4 animate-in fade-in slide-in-from-top-2">
-                                    <div className="flex items-center gap-2">
-                                        <div className="w-6 h-6 bg-brand-primary text-white text-xs font-bold rounded-full flex items-center justify-center">
-                                            {index + 1}
-                                        </div>
-                                        <div className="text-sm font-bold text-gray-700 uppercase tracking-wide">
-                                            {index === 0 ? 'Ana Katılımcı' : `${index + 1}. Katılımcı`}
-                                        </div>
-                                    </div>
-
-                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                                        <div className="sm:col-span-2">
-                                            <label className="block text-xs font-medium text-gray-500 mb-1">AD SOYAD (Zorunlu)</label>
-                                            <input
-                                                type="text"
-                                                required
-                                                className="w-full px-3 py-2 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-primary/50 text-sm"
-                                                value={p.name}
-                                                onChange={e => {
-                                                    const updated = [...multiParticipants];
-                                                    updated[index].name = e.target.value;
-                                                    setMultiParticipants(updated);
-                                                }}
-                                            />
-                                        </div>
-                                        <div>
-                                            <label className="block text-xs font-medium text-gray-500 mb-1">TELEFON (Zorunlu)</label>
-                                            <input
-                                                type="tel"
-                                                required
-                                                placeholder="05..."
-                                                className="w-full px-3 py-2 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-primary/50 text-sm"
-                                                value={p.phone}
-                                                onChange={e => {
-                                                    const updated = [...multiParticipants];
-                                                    updated[index].phone = e.target.value;
-                                                    setMultiParticipants(updated);
-                                                }}
-                                            />
-                                        </div>
-                                        <div>
-                                            <label className="block text-xs font-medium text-gray-500 mb-1">E-POSTA (Opsiyonel)</label>
-                                            <input
-                                                type="email"
-                                                className="w-full px-3 py-2 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-primary/50 text-sm"
-                                                value={p.email}
-                                                onChange={e => {
-                                                    const updated = [...multiParticipants];
-                                                    updated[index].email = e.target.value;
-                                                    setMultiParticipants(updated);
-                                                }}
-                                            />
-                                        </div>
-                                    </div>
-
-                                    {index < multiParticipants.length - 1 && <div className="border-b border-gray-100 pt-4" />}
+                                            setMultiParticipants(newParticipants);
+                                        }}
+                                    />
+                                    <span className="text-sm text-gray-500 italic">Girilen kişi sayısına göre form alanları güncellenir.</span>
                                 </div>
-                            ))}
+                            </div>
 
-                            <button
-                                type="submit"
-                                className="w-full py-4 bg-brand-primary text-white rounded-xl hover:bg-brand-primary/90 transition-all font-bold shadow-lg shadow-brand-primary/20 mt-4 active:scale-95 sticky bottom-0"
-                            >
-                                KATILIMCILARI KAYDET VE EKLE
-                            </button>
-                        </form>
+                            <form onSubmit={handleAddParticipant} className="flex-1 overflow-y-auto p-6 space-y-8">
+                                {multiParticipants.map((p, index) => (
+                                    <div key={index} className="space-y-4 animate-in fade-in slide-in-from-top-2">
+                                        <div className="flex items-center gap-2">
+                                            <div className="w-6 h-6 bg-brand-primary text-white text-xs font-bold rounded-full flex items-center justify-center">
+                                                {index + 1}
+                                            </div>
+                                            <div className="text-sm font-bold text-gray-700 uppercase tracking-wide">
+                                                {index === 0 ? 'Ana Katılımcı' : `${index + 1}. Katılımcı`}
+                                            </div>
+                                        </div>
+
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                            <div className="sm:col-span-2">
+                                                <label className="block text-xs font-medium text-gray-500 mb-1">AD SOYAD (Zorunlu)</label>
+                                                <input
+                                                    type="text"
+                                                    required
+                                                    className="w-full px-3 py-2 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-primary/50 text-sm"
+                                                    value={p.name}
+                                                    onChange={e => {
+                                                        const updated = [...multiParticipants];
+                                                        updated[index].name = e.target.value;
+                                                        setMultiParticipants(updated);
+                                                    }}
+                                                />
+                                            </div>
+                                            <div>
+                                                <label className="block text-xs font-medium text-gray-500 mb-1">TELEFON (Zorunlu)</label>
+                                                <input
+                                                    type="tel"
+                                                    required
+                                                    placeholder="05..."
+                                                    className="w-full px-3 py-2 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-primary/50 text-sm"
+                                                    value={p.phone}
+                                                    onChange={e => {
+                                                        const updated = [...multiParticipants];
+                                                        updated[index].phone = e.target.value;
+                                                        setMultiParticipants(updated);
+                                                    }}
+                                                />
+                                            </div>
+                                            <div>
+                                                <label className="block text-xs font-medium text-gray-500 mb-1">E-POSTA (Opsiyonel)</label>
+                                                <input
+                                                    type="email"
+                                                    className="w-full px-3 py-2 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-primary/50 text-sm"
+                                                    value={p.email}
+                                                    onChange={e => {
+                                                        const updated = [...multiParticipants];
+                                                        updated[index].email = e.target.value;
+                                                        setMultiParticipants(updated);
+                                                    }}
+                                                />
+                                            </div>
+                                        </div>
+
+                                        {index < multiParticipants.length - 1 && <div className="border-b border-gray-100 pt-4" />}
+                                    </div>
+                                ))}
+
+                                <button
+                                    type="submit"
+                                    className="w-full py-4 bg-brand-primary text-white rounded-xl hover:bg-brand-primary/90 transition-all font-bold shadow-lg shadow-brand-primary/20 mt-4 active:scale-95 sticky bottom-0"
+                                >
+                                    KATILIMCILARI KAYDET VE EKLE
+                                </button>
+                            </form>
+                        </div>
                     </div>
-                </div>
-            )}
+                )
+            }
         </div >
     );
 }

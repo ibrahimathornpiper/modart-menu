@@ -134,6 +134,7 @@ export interface Workshop {
     status: string;
     description: string;
     image?: string;
+    groupId?: string;
 }
 
 export const workshopsAPI = {
@@ -163,6 +164,11 @@ export const workshopsAPI = {
         apiFetch<{ success: boolean }>(`/api/workshops/${workshopId}/registrations/bulk-delete`, {
             method: 'POST',
             body: JSON.stringify({ regIds }),
+        }),
+    updateRegistration: (workshopId: string, registrationId: number, data: { attended?: boolean; paid?: boolean; paymentMethod?: string }) =>
+        apiFetch(`/api/workshops/${workshopId}/registrations/${registrationId}`, {
+            method: 'PATCH',
+            body: JSON.stringify(data),
         }),
 };
 
@@ -285,6 +291,9 @@ export interface Customer {
     workshopsAttended: number;
     lastVisit: string;
     ordersCount: number;
+    note?: string;
+    hasDebt?: boolean;
+    hasAbsenteeism?: boolean;
 }
 
 export const customersAPI = {
@@ -301,6 +310,7 @@ export const customersAPI = {
         method: 'DELETE',
     }),
     getOrders: (id: string) => apiFetch<Order[]>(`/api/customers/${id}/orders`),
+    getWorkshops: (id: string) => apiFetch<any[]>(`/api/customers/${id}/workshops`),
 };
 
 // ============ STOCKS ============
