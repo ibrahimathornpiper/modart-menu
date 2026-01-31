@@ -326,23 +326,61 @@ router.get('/workshops/:id/registrations', async (req, res) => {
 router.post('/workshops/:id/register', async (req, res) => {
     try {
         const { id } = req.params;
+        const { userId, ...rest } = req.body;
+
+        let customerId = rest.customerId;
+
+        // Try to link to a customer if userId is provided and looks like a Customer ID
+        if (!customerId && userId && typeof userId === 'string') {
+            const customer = await prisma.customer.findUnique({ where: { id: userId } });
+            if (customer) {
+                customerId = customer.id;
+            }
+        }
+
         const registration = await prisma.workshopRegistration.create({
             data: {
                 workshopId: id,
-                ...req.body
+                customerId, // Optional link
+                userName: rest.userName || 'Unknown', // Required field
+                guestCount: rest.guestCount || 1,
+                guestNames: rest.guestNames || [],
+                email: rest.email,
+                phone: rest.phone
             }
         });
 
         // Update workshop enrolled count
         await prisma.workshop.update({
             where: { id },
-            data: { enrolled: { increment: req.body.guestCount || 1 } }
+            data: { enrolled: { increment: rest.guestCount || 1 } }
         });
 
         res.json({ success: true, registration });
     } catch (error) {
         console.error(error);
         res.status(500).json({ error: 'Registration failed' });
+    }
+});
+
+// Update registration (attendance, payment)
+router.patch('/workshops/:id/registrations/:regId', async (req, res) => {
+    try {
+        const { id, regId } = req.params;
+        const { attended, paid, paymentMethod } = req.body;
+
+        const registration = await prisma.workshopRegistration.update({
+            where: { id: parseInt(regId) },
+            data: {
+                attended,
+                paid,
+                paymentMethod
+            }
+        });
+
+        res.json(registration);
+    } catch (error) {
+        res.status(500).json({ error: 'Failed to update registration' });
     }
 });
 
@@ -514,9 +552,40 @@ router.post('/auth/register', async (req, res) => {
 // ============ CUSTOMERS ============
 router.get('/customers', async (req, res) => {
     try {
-        const customers = await prisma.customer.findMany();
-        res.json(customers);
+        const customers = await prisma.customer.findMany({
+            include: {
+                orders: {
+                    select: { id: true, total: true, paidTotal: true, status: true }
+                },
+                registrations: {
+                    include: { workshop: { select: { date: true } } }
+                }
+            }
+        });
+
+        const enhanced = customers.map((c: any) => {
+            // Debt: If any order is not 'tamamlandı' and not fully paid? 
+            // Or strict: paidTotal < total.
+            const hasDebt = c.orders.some((o: any) => o.paidTotal < o.total);
+
+            // Absenteeism: Registered for past workshop but attended is false
+            const hasAbsenteeism = c.registrations.some((r: any) => {
+                // Date string format depends on what's saved. Assuming ISO or parseable.
+                if (!r.workshop?.date) return false;
+                const workshopDate = new Date(r.workshop.date);
+                const now = new Date();
+                // If workshop was yesterday or earlier, and not attended
+                return workshopDate < now && !r.attended;
+            });
+
+            // Remove heavy arrays before sending
+            const { orders, registrations, ...rest } = c;
+            return { ...rest, hasDebt, hasAbsenteeism };
+        });
+
+        res.json(enhanced);
     } catch (error) {
+        console.error(error); // Log error
         res.status(500).json({ error: 'Failed to fetch customers' });
     }
 });
@@ -551,6 +620,33 @@ router.delete('/customers/:id', async (req, res) => {
         res.json({ success: true });
     } catch (error) {
         res.status(500).json({ error: 'Failed to delete customer' });
+    }
+});
+
+router.get('/customers/:id/orders', async (req, res) => {
+    try {
+        const { id } = req.params;
+        const orders = await prisma.order.findMany({
+            where: { customerId: id },
+            orderBy: { createdAt: 'desc' }
+        });
+        res.json(orders);
+    } catch (error) {
+        res.status(500).json({ error: 'Failed to fetch customer orders' });
+    }
+});
+
+router.get('/customers/:id/workshops', async (req, res) => {
+    try {
+        const { id } = req.params;
+        const registrations = await prisma.workshopRegistration.findMany({
+            where: { customerId: id },
+            include: { workshop: true },
+            orderBy: { createdAt: 'desc' }
+        });
+        res.json(registrations);
+    } catch (error) {
+        res.status(500).json({ error: 'Failed to fetch customer workshops' });
     }
 });
 

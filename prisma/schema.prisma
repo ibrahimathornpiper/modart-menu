@@ -52,6 +52,8 @@ model Workshop {
   status      String   @default("active") // active, passive, soldout, expired
   description String
   image       String?  // Thumbnail image URL
+  groupId     String?  // Link related workshops (e.g. monthly)
+  registrations WorkshopRegistration[]
 }
 
 model Request {
@@ -87,6 +89,7 @@ model Order {
   createdAt      DateTime @default(now())
   sessionId      String?
   customerId     String?  // Optional link to Customer for order history
+  customer       Customer? @relation(fields: [customerId], references: [id])
   customerName   String?  // Display name from social login or "UserX"
   payments       String   @default("[]") // JSON array of payments: [{amount, method, timestamp}]
 }
@@ -109,6 +112,28 @@ model Customer {
   workshopsAttended Int      @default(0)
   lastVisit         String
   ordersCount       Int      @default(0)
+  note              String?  // Admin notes
+  orders            Order[]
+  registrations     WorkshopRegistration[]
+}
+
+model WorkshopRegistration {
+  id          Int      @id @default(autoincrement())
+  workshopId  String
+  workshop    Workshop @relation(fields: [workshopId], references: [id])
+  customerId  String?
+  customer    Customer? @relation(fields: [customerId], references: [id])
+  guestCount  Int      @default(1)
+  guestNames  String[] // JSON array or just array of strings
+  attended    Boolean  @default(false)
+  paid        Boolean  @default(false)
+  paymentMethod String?
+  createdAt   DateTime @default(now())
+  
+  // Snapshot data in case customer is deleted or guest registration
+  userName    String
+  phone       String?
+  email       String?
 }
 
 model Stock {

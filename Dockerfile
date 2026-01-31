@@ -1,25 +1,25 @@
 FROM node:20-alpine
 
-# Устанавливаем системные зависимости для Prisma и SQLite
+# Install system dependencies for Prisma and SQLite/Postgres
 RUN apk add --no-cache openssl postgresql-client sqlite
 
 WORKDIR /app
 
-# Копируем зависимости
+# Copy dependencies
 COPY package*.json ./
 RUN npm install --legacy-peer-deps
 
-# Копируем весь проект
+# Copy project files
 COPY . .
 
-# Генерируем клиент Prisma
+# Generate Prisma client
 RUN npx prisma generate
 
-# Собираем фронтенд (на всякий случай, если захотим запустить production)
+# Build frontend (optional for dev, useful for prod image)
 RUN npm run build
 
-# Устанавливаем tsx глобально для запуска server.ts
+# Install tsx globally for running server.ts
 RUN npm install -g tsx
 
-# Открываем порты
-EXPOSE 2804 3001
+# Expose ports (Backend: 3101, Frontend: 3001)
+EXPOSE 3101 3001

@@ -10,6 +10,8 @@ export default function CustomersPage() {
     const [loading, setLoading] = useState(true);
     const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
     const [customerOrders, setCustomerOrders] = useState<Order[]>([]);
+    const [customerWorkshops, setCustomerWorkshops] = useState<any[]>([]); // New state for workshops
+    const [selectedTab, setSelectedTab] = useState<'profile' | 'orders' | 'workshops'>('profile'); // New state for tabs
     const [isEditModalOpen, setIsEditModalOpen] = useState(false);
 
     // New Customer Form State
@@ -69,11 +71,18 @@ export default function CustomersPage() {
     const handleEditClick = async (customer: Customer) => {
         setSelectedCustomer(customer);
         try {
-            const orders = await customersAPI.getOrders(customer.id);
+            const [orders, workshops] = await Promise.all([
+                customersAPI.getOrders(customer.id),
+                customersAPI.getWorkshops(customer.id)
+            ]);
             setCustomerOrders(orders);
+            setCustomerWorkshops(workshops);
         } catch (error) {
+            console.error('Failed to load customer details', error);
             setCustomerOrders([]);
+            setCustomerWorkshops([]);
         }
+        setSelectedTab('profile'); // Reset tab
         setIsEditModalOpen(true);
     };
 
@@ -87,6 +96,7 @@ export default function CustomersPage() {
                 email: selectedCustomer.email,
                 phone: selectedCustomer.phone,
                 segment: selectedCustomer.segment,
+                note: selectedCustomer.note,
             });
             await loadCustomers();
             setIsEditModalOpen(false);
@@ -230,7 +240,14 @@ export default function CustomersPage() {
                         </thead>
                         <tbody className="divide-y divide-gray-100">
                             {filteredCustomers.map(customer => (
-                                <tr key={customer.id} className="hover:bg-gray-50/50 transition-colors group">
+                                <tr
+                                    key={customer.id}
+                                    className={`
+                                        transition-colors group cursor-pointer
+                                        ${(customer.hasDebt || customer.hasAbsenteeism) ? 'bg-yellow-50 hover:bg-yellow-100' : 'hover:bg-gray-50/50'}
+                                    `}
+                                    onClick={() => handleEditClick(customer)}
+                                >
                                     <td className="px-6 py-4">
                                         <div className="flex items-center gap-3">
                                             <div className="w-10 h-10 rounded-full bg-brand-cream flex items-center justify-center text-brand-primary font-bold text-sm">
@@ -372,9 +389,9 @@ export default function CustomersPage() {
                         </div>
 
                         <div className="flex-1 overflow-y-auto p-6">
-                            <form id="edit-form" onSubmit={handleUpdateCustomer} className="space-y-8">
-                                {/* Stats */}
-                                <div className="grid grid-cols-2 gap-4">
+                            <form id="edit-form" onSubmit={handleUpdateCustomer} className="space-y-6">
+                                {/* Stats Banner */}
+                                <div className="grid grid-cols-2 gap-4 mb-6">
                                     <div className="p-4 bg-brand-cream/30 rounded-xl border border-brand-primary/10">
                                         <div className="flex items-center gap-2 text-brand-primary font-bold mb-1">
                                             <HiOutlineShoppingBag className="w-5 h-5" />
@@ -391,94 +408,197 @@ export default function CustomersPage() {
                                     </div>
                                 </div>
 
-                                {/* Personal Info */}
-                                <div className="space-y-4">
-                                    <h4 className="font-bold text-gray-900 flex items-center gap-2 border-b border-gray-100 pb-2">
-                                        <HiOutlineUser className="w-4 h-4" />
-                                        Kişisel Bilgiler
-                                    </h4>
-                                    <div className="grid grid-cols-2 gap-4">
+                                {/* Tabs Navigation */}
+                                <div className="flex border-b border-gray-200 mb-6">
+                                    <button
+                                        type="button"
+                                        onClick={() => setSelectedTab('profile')}
+                                        className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${selectedTab === 'profile'
+                                            ? 'border-brand-primary text-brand-primary'
+                                            : 'border-transparent text-gray-500 hover:text-gray-700'
+                                            }`}
+                                    >
+                                        Profil & Notlar
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setSelectedTab('orders')}
+                                        className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${selectedTab === 'orders'
+                                            ? 'border-brand-primary text-brand-primary'
+                                            : 'border-transparent text-gray-500 hover:text-gray-700'
+                                            }`}
+                                    >
+                                        Sipariş Geçmişi
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setSelectedTab('workshops')}
+                                        className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${selectedTab === 'workshops'
+                                            ? 'border-brand-primary text-brand-primary'
+                                            : 'border-transparent text-gray-500 hover:text-gray-700'
+                                            }`}
+                                    >
+                                        Atölye Geçmişi
+                                    </button>
+                                </div>
+
+                                {/* Tab Content: PROFILE */}
+                                {selectedTab === 'profile' && (
+                                    <div className="space-y-4 animate-in fade-in slide-in-from-left-4 duration-300">
+                                        <h4 className="font-bold text-gray-900 flex items-center gap-2 border-b border-gray-100 pb-2">
+                                            <HiOutlineUser className="w-4 h-4" />
+                                            Kişisel Bilgiler
+                                        </h4>
+                                        <div className="grid grid-cols-2 gap-4">
+                                            <div>
+                                                <label className="block text-sm font-medium text-gray-700 mb-1">Ad Soyad</label>
+                                                <input
+                                                    type="text"
+                                                    className="w-full px-3 py-2 rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-brand-primary/50"
+                                                    value={selectedCustomer.name}
+                                                    onChange={e => setSelectedCustomer({ ...selectedCustomer, name: e.target.value })}
+                                                />
+                                            </div>
+                                            <div>
+                                                <label className="block text-sm font-medium text-gray-700 mb-1">Segment</label>
+                                                <select
+                                                    className="w-full px-3 py-2 rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-brand-primary/50"
+                                                    value={selectedCustomer.segment}
+                                                    onChange={e => setSelectedCustomer({ ...selectedCustomer, segment: e.target.value })}
+                                                >
+                                                    <option value="new">Yeni</option>
+                                                    <option value="regular">Düzenli</option>
+                                                    <option value="vip">VIP</option>
+                                                </select>
+                                            </div>
+                                        </div>
                                         <div>
-                                            <label className="block text-sm font-medium text-gray-700 mb-1">Ad Soyad</label>
+                                            <label className="block text-sm font-medium text-gray-700 mb-1">E-posta</label>
                                             <input
-                                                type="text"
+                                                type="email"
                                                 className="w-full px-3 py-2 rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-brand-primary/50"
-                                                value={selectedCustomer.name}
-                                                onChange={e => setSelectedCustomer({ ...selectedCustomer, name: e.target.value })}
+                                                value={selectedCustomer.email}
+                                                onChange={e => setSelectedCustomer({ ...selectedCustomer, email: e.target.value })}
                                             />
                                         </div>
                                         <div>
-                                            <label className="block text-sm font-medium text-gray-700 mb-1">Segment</label>
-                                            <select
+                                            <label className="block text-sm font-medium text-gray-700 mb-1">Telefon</label>
+                                            <input
+                                                type="tel"
                                                 className="w-full px-3 py-2 rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-brand-primary/50"
-                                                value={selectedCustomer.segment}
-                                                onChange={e => setSelectedCustomer({ ...selectedCustomer, segment: e.target.value })}
-                                            >
-                                                <option value="new">Yeni</option>
-                                                <option value="regular">Düzenli</option>
-                                                <option value="vip">VIP</option>
-                                            </select>
+                                                value={selectedCustomer.phone || ''}
+                                                onChange={e => setSelectedCustomer({ ...selectedCustomer, phone: e.target.value })}
+                                            />
+                                        </div>
+
+                                        <div className="pt-4">
+                                            <label className="block text-sm font-medium text-gray-700 mb-1">Müşteri Notu</label>
+                                            <textarea
+                                                rows={4}
+                                                className="w-full px-3 py-2 rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-brand-primary/50 text-sm"
+                                                placeholder="Müşteri hakkında özel notlar..."
+                                                value={selectedCustomer.note || ''}
+                                                onChange={e => setSelectedCustomer({ ...selectedCustomer, note: e.target.value })}
+                                            />
+                                            <p className="text-xs text-gray-500 mt-1">Bu notlar sadece yöneticiler tarafından görülebilir.</p>
                                         </div>
                                     </div>
-                                    <div>
-                                        <label className="block text-sm font-medium text-gray-700 mb-1">E-posta</label>
-                                        <input
-                                            type="email"
-                                            className="w-full px-3 py-2 rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-brand-primary/50"
-                                            value={selectedCustomer.email}
-                                            onChange={e => setSelectedCustomer({ ...selectedCustomer, email: e.target.value })}
-                                        />
-                                    </div>
-                                    <div>
-                                        <label className="block text-sm font-medium text-gray-700 mb-1">Telefon</label>
-                                        <input
-                                            type="tel"
-                                            className="w-full px-3 py-2 rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-brand-primary/50"
-                                            value={selectedCustomer.phone || ''}
-                                            onChange={e => setSelectedCustomer({ ...selectedCustomer, phone: e.target.value })}
-                                        />
-                                    </div>
-                                </div>
+                                )}
 
-                                {/* Order History */}
-                                <div>
-                                    <h4 className="font-bold text-gray-900 flex items-center gap-2 border-b border-gray-100 pb-2 mb-4">
-                                        <HiOutlineCalendar className="w-4 h-4" />
-                                        Sipariş Geçmişi
-                                    </h4>
-                                    <div className="bg-gray-50 rounded-xl border border-gray-200 overflow-hidden">
-                                        <table className="w-full text-sm text-left">
-                                            <thead className="bg-gray-100 text-gray-500 font-semibold border-b border-gray-200">
-                                                <tr>
-                                                    <th className="px-4 py-3">Tarih</th>
-                                                    <th className="px-4 py-3">Sipariş ID</th>
-                                                    <th className="px-4 py-3">Durum</th>
-                                                    <th className="px-4 py-3 text-right">Tutar</th>
-                                                </tr>
-                                            </thead>
-                                            <tbody className="divide-y divide-gray-200">
-                                                {customerOrders.length > 0 ? (
-                                                    customerOrders.map(order => (
-                                                        <tr key={order.id} className="hover:bg-white transition-colors">
-                                                            <td className="px-4 py-3 text-gray-600">
-                                                                {new Date(order.createdAt).toLocaleDateString('tr-TR')}
-                                                            </td>
-                                                            <td className="px-4 py-3 font-mono text-xs">#{order.id}</td>
-                                                            <td className="px-4 py-3 text-gray-900">{order.status}</td>
-                                                            <td className="px-4 py-3 text-right font-medium">₺{order.total}</td>
-                                                        </tr>
-                                                    ))
-                                                ) : (
+                                {/* Tab Content: ORDERS */}
+                                {selectedTab === 'orders' && (
+                                    <div className="space-y-4 animate-in fade-in slide-in-from-right-4 duration-300">
+                                        <div className="bg-gray-50 rounded-xl border border-gray-200 overflow-hidden">
+                                            <table className="w-full text-sm text-left">
+                                                <thead className="bg-gray-100 text-gray-500 font-semibold border-b border-gray-200">
                                                     <tr>
-                                                        <td colSpan={4} className="px-4 py-8 text-center text-gray-500 italic">
-                                                            Henüz sipariş kaydı bulunmuyor.
-                                                        </td>
+                                                        <th className="px-4 py-3">Tarih</th>
+                                                        <th className="px-4 py-3">Sipariş ID</th>
+                                                        <th className="px-4 py-3">Durum</th>
+                                                        <th className="px-4 py-3 text-right">Tutar</th>
                                                     </tr>
-                                                )}
-                                            </tbody>
-                                        </table>
+                                                </thead>
+                                                <tbody className="divide-y divide-gray-200">
+                                                    {customerOrders.length > 0 ? (
+                                                        customerOrders.map(order => (
+                                                            <tr key={order.id} className="hover:bg-white transition-colors">
+                                                                <td className="px-4 py-3 text-gray-600">
+                                                                    {new Date(order.createdAt).toLocaleDateString('tr-TR')}
+                                                                </td>
+                                                                <td className="px-4 py-3 font-mono text-xs">#{order.id}</td>
+                                                                <td className="px-4 py-3">
+                                                                    <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${order.status === 'tamamlandı' ? 'bg-green-100 text-green-700' : 'bg-yellow-100 text-yellow-700'
+                                                                        }`}>
+                                                                        {order.status}
+                                                                    </span>
+                                                                </td>
+                                                                <td className="px-4 py-3 text-right font-medium">₺{order.total}</td>
+                                                            </tr>
+                                                        ))
+                                                    ) : (
+                                                        <tr>
+                                                            <td colSpan={4} className="px-4 py-8 text-center text-gray-500 italic">
+                                                                Henüz sipariş kaydı bulunmuyor.
+                                                            </td>
+                                                        </tr>
+                                                    )}
+                                                </tbody>
+                                            </table>
+                                        </div>
                                     </div>
-                                </div>
+                                )}
+
+                                {/* Tab Content: WORKSHOPS */}
+                                {selectedTab === 'workshops' && (
+                                    <div className="space-y-4 animate-in fade-in slide-in-from-right-4 duration-300">
+                                        <div className="bg-gray-50 rounded-xl border border-gray-200 overflow-hidden">
+                                            <table className="w-full text-sm text-left">
+                                                <thead className="bg-gray-100 text-gray-500 font-semibold border-b border-gray-200">
+                                                    <tr>
+                                                        <th className="px-4 py-3">Tarih</th>
+                                                        <th className="px-4 py-3">Atölye</th>
+                                                        <th className="px-4 py-3">Katılım Durumu</th>
+                                                        <th className="px-4 py-3 text-right">Misafir</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody className="divide-y divide-gray-200">
+                                                    {customerWorkshops.length > 0 ? (
+                                                        customerWorkshops.map(reg => (
+                                                            <tr key={reg.id} className="hover:bg-white transition-colors">
+                                                                <td className="px-4 py-3 text-gray-600">
+                                                                    {reg.workshop?.date ? new Date(reg.workshop.date).toLocaleDateString('tr-TR') : '-'}
+                                                                </td>
+                                                                <td className="px-4 py-3 font-medium text-gray-900">
+                                                                    {reg.workshop?.title || 'Bilinmeyen Atölye'}
+                                                                </td>
+                                                                <td className="px-4 py-3">
+                                                                    {reg.attended ? (
+                                                                        <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-green-100 text-green-700">
+                                                                            Katıldı
+                                                                        </span>
+                                                                    ) : (
+                                                                        <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-gray-100 text-gray-500">
+                                                                            Katılmadı/Gelecek
+                                                                        </span>
+                                                                    )}
+                                                                </td>
+                                                                <td className="px-4 py-3 text-right font-medium">
+                                                                    {reg.guestCount > 1 ? `+${reg.guestCount - 1} kişi` : 'Tek'}
+                                                                </td>
+                                                            </tr>
+                                                        ))
+                                                    ) : (
+                                                        <tr>
+                                                            <td colSpan={4} className="px-4 py-8 text-center text-gray-500 italic">
+                                                                Henüz atölye kaydı bulunmuyor.
+                                                            </td>
+                                                        </tr>
+                                                    )}
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                    </div>
+                                )}
                             </form>
                         </div>
 

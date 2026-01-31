@@ -2,7 +2,7 @@ services:
   # === BACKEND ===
   backend:
     build: .
-    # Имя контейнера Docker придумает сам (menuhornpipersite-backend-1)
+    container_name: modart_backend
     environment:
       - PORT=${BACKEND_PORT}
       - HOST=0.0.0.0
@@ -13,6 +13,8 @@ services:
     volumes:
       - .:/app
       - /app/node_modules
+    ports:
+      - "${BACKEND_PORT}:${BACKEND_PORT}"
     restart: always
     develop:
       watch:
@@ -24,13 +26,14 @@ services:
   # === FRONTEND ===
   frontend:
     build: .
-    # Используем переменные для Socat и портов
-    command: sh -c "apk add --no-cache socat && (socat TCP-LISTEN:${PROXY_PORT},fork TCP:backend:${BACKEND_PORT} &) && npm run dev -- --port 3001 --host 0.0.0.0"
+    container_name: modart_frontend
+    command: sh -c "npm run dev -- --port 3001 --host 0.0.0.0"
     ports:
       - "${FRONTEND_PORT}:3001"
-      - "${PROXY_PORT}:${PROXY_PORT}"
     environment:
       - NODE_OPTIONS=--dns-result-order=ipv4first
+      # Vite proxy needs to know where the backend is (service name 'backend')
+      - VITE_API_URL=http://backend:${BACKEND_PORT} 
     volumes:
       - .:/app
       - /app/node_modules
@@ -47,6 +50,7 @@ services:
   # === DATABASE ===
   postgres:
     image: postgres:alpine
+    container_name: modart_postgres
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
@@ -54,8 +58,8 @@ services:
     ports:
       - "${DB_PORT}:5432"
     volumes:
-      - postgres_data_test_3100:/var/lib/postgresql/data
+      - postgres_data_modart:/var/lib/postgresql/data
     restart: always
 
 volumes:
-  postgres_data_test_3100:
+  postgres_data_modart:
