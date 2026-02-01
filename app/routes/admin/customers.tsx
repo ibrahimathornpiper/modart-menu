@@ -13,6 +13,15 @@ export default function CustomersPage() {
     const [customerWorkshops, setCustomerWorkshops] = useState<any[]>([]); // New state for workshops
     const [selectedTab, setSelectedTab] = useState<'profile' | 'orders' | 'workshops'>('profile'); // New state for tabs
     const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+    const [expandedOrderId, setExpandedOrderId] = useState<number | null>(null);
+
+    const toggleOrder = (orderId: number) => {
+        if (expandedOrderId === orderId) {
+            setExpandedOrderId(null);
+        } else {
+            setExpandedOrderId(orderId);
+        }
+    };
 
     // New Customer Form State
     const [newCustomer, setNewCustomer] = useState({
@@ -521,19 +530,48 @@ export default function CustomersPage() {
                                                 <tbody className="divide-y divide-gray-200">
                                                     {customerOrders.length > 0 ? (
                                                         customerOrders.map(order => (
-                                                            <tr key={order.id} className="hover:bg-white transition-colors">
-                                                                <td className="px-4 py-3 text-gray-600">
-                                                                    {new Date(order.createdAt).toLocaleDateString('tr-TR')}
-                                                                </td>
-                                                                <td className="px-4 py-3 font-mono text-xs">#{order.id}</td>
-                                                                <td className="px-4 py-3">
-                                                                    <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${order.status === 'tamamlandı' ? 'bg-green-100 text-green-700' : 'bg-yellow-100 text-yellow-700'
-                                                                        }`}>
-                                                                        {order.status}
-                                                                    </span>
-                                                                </td>
-                                                                <td className="px-4 py-3 text-right font-medium">₺{order.total}</td>
-                                                            </tr>
+                                                            <React.Fragment key={order.id}>
+                                                                <tr
+                                                                    onClick={() => toggleOrder(order.id)}
+                                                                    className="hover:bg-white transition-colors cursor-pointer group"
+                                                                >
+                                                                    <td className="px-4 py-3 text-gray-600">
+                                                                        {new Date(order.createdAt).toLocaleDateString('tr-TR')}
+                                                                    </td>
+                                                                    <td className="px-4 py-3 font-mono text-xs text-blue-600 group-hover:underline">
+                                                                        #{order.id}
+                                                                    </td>
+                                                                    <td className="px-4 py-3">
+                                                                        <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${order.status === 'tamamlandı' ? 'bg-green-100 text-green-700' : 'bg-yellow-100 text-yellow-700'
+                                                                            }`}>
+                                                                            {order.status}
+                                                                        </span>
+                                                                    </td>
+                                                                    <td className="px-4 py-3 text-right font-medium">₺{order.total}</td>
+                                                                </tr>
+                                                                {expandedOrderId === order.id && (
+                                                                    <tr className="bg-gray-50 border-b border-gray-100 animate-in fade-in duration-200">
+                                                                        <td colSpan={4} className="p-4 pl-12">
+                                                                            <div className="bg-white rounded-lg border border-gray-200 p-3 shadow-sm">
+                                                                                <h5 className="font-bold text-xs text-gray-500 uppercase tracking-wider mb-2">Sipariş İçeriği</h5>
+                                                                                <ul className="space-y-2 text-sm">
+                                                                                    {Array.isArray(order.items) && order.items.map((item: any, idx: number) => (
+                                                                                        <li key={idx} className="flex justify-between items-center text-gray-700">
+                                                                                            <div className="flex items-center gap-2">
+                                                                                                <span className="font-semibold bg-brand-cream text-brand-primary px-2 py-0.5 rounded text-xs">
+                                                                                                    {item.quantity}x
+                                                                                                </span>
+                                                                                                <span>{item.name}</span>
+                                                                                            </div>
+                                                                                            <span className="text-gray-500">₺{item.price * item.quantity}</span>
+                                                                                        </li>
+                                                                                    ))}
+                                                                                </ul>
+                                                                            </div>
+                                                                        </td>
+                                                                    </tr>
+                                                                )}
+                                                            </React.Fragment>
                                                         ))
                                                     ) : (
                                                         <tr>
@@ -557,6 +595,7 @@ export default function CustomersPage() {
                                                     <tr>
                                                         <th className="px-4 py-3">Tarih</th>
                                                         <th className="px-4 py-3">Atölye</th>
+                                                        <th className="px-4 py-3">Ücret</th>
                                                         <th className="px-4 py-3">Katılım Durumu</th>
                                                         <th className="px-4 py-3 text-right">Misafir</th>
                                                     </tr>
@@ -570,6 +609,10 @@ export default function CustomersPage() {
                                                                 </td>
                                                                 <td className="px-4 py-3 font-medium text-gray-900">
                                                                     {reg.workshop?.title || 'Bilinmeyen Atölye'}
+                                                                </td>
+                                                                <td className="px-4 py-3 text-gray-900">
+                                                                    {reg.workshop?.price ? `₺${reg.workshop.price}` : '-'}
+                                                                    {reg.paid ? <span className="text-xs text-green-600 ml-1">(Ödendi)</span> : <span className="text-xs text-red-400 ml-1">(Ödenmedi)</span>}
                                                                 </td>
                                                                 <td className="px-4 py-3">
                                                                     {reg.attended ? (
@@ -589,7 +632,7 @@ export default function CustomersPage() {
                                                         ))
                                                     ) : (
                                                         <tr>
-                                                            <td colSpan={4} className="px-4 py-8 text-center text-gray-500 italic">
+                                                            <td colSpan={5} className="px-4 py-8 text-center text-gray-500 italic">
                                                                 Henüz atölye kaydı bulunmuyor.
                                                             </td>
                                                         </tr>

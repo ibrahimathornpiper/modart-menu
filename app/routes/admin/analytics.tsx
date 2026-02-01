@@ -176,6 +176,21 @@ export default function AnalyticsPage() {
                 if (order.paidTotal > 0) paymentMethods.cash += order.paidTotal;
             }
         });
+        // 7. Calculate Complimentary Items
+        let complimentaryCount = 0;
+        filteredOrders.forEach(order => {
+            try {
+                const itemsStr = order.paidItems && order.paidItems !== '[]' ? order.paidItems : (order.items || '[]');
+                const items = JSON.parse(itemsStr);
+                if (Array.isArray(items)) {
+                    items.forEach((item: any) => {
+                        if (item.price === 0) {
+                            complimentaryCount += (item.quantity || 1);
+                        }
+                    });
+                }
+            } catch (e) { }
+        });
 
         return {
             dailyStats,
@@ -185,7 +200,8 @@ export default function AnalyticsPage() {
             topProducts,
             takeawayCount,
             takeawayRevenue,
-            paymentMethods
+            paymentMethods,
+            complimentaryCount
         };
     }, [orders, selectedPeriod]);
 
@@ -217,8 +233,8 @@ export default function AnalyticsPage() {
             trend: 'neutral'
         },
         {
-            label: 'AKTİF KAMPANYA',
-            value: campaigns.filter(c => c.isActive).length.toString(),
+            label: 'İKRAM (ADET)',
+            value: (processedData.complimentaryCount || 0).toString(),
             change: '',
             trend: 'neutral'
         },
@@ -395,14 +411,10 @@ export default function AnalyticsPage() {
                                 <p className="text-gray-500 text-xs">Yöntem bazlı gelir kırılımı</p>
                             </div>
                         </div>
-                        <div className="grid grid-cols-3 gap-4">
+                        <div className="grid grid-cols-2 gap-4">
                             <div className="p-3 bg-gray-50 rounded-xl border border-gray-100 font-bold">
                                 <div className="text-[10px] text-gray-400 uppercase mb-1">NAKİT</div>
                                 <div className="text-lg text-gray-800">₺{processedData.paymentMethods.cash.toLocaleString('tr-TR', { maximumFractionDigits: 0 })}</div>
-                            </div>
-                            <div className="p-3 bg-gray-50 rounded-xl border border-gray-100 font-bold">
-                                <div className="text-[10px] text-gray-400 uppercase mb-1">KREDİ K.</div>
-                                <div className="text-lg text-gray-800">₺{processedData.paymentMethods.credit.toLocaleString('tr-TR', { maximumFractionDigits: 0 })}</div>
                             </div>
                             <div className="p-3 bg-gray-50 rounded-xl border border-gray-100 font-bold">
                                 <div className="text-[10px] text-gray-400 uppercase mb-1">BANKA K.</div>

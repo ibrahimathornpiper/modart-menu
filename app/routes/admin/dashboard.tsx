@@ -88,7 +88,7 @@ export default function AdminDashboard() {
         }));
 
     const stats = [
-        { label: 'Toplam Sipariş', value: totalOrders.toLocaleString(), change: '+12%', color: 'blue' },
+        { label: 'Günlük Sipariş', value: todayOrders.length.toLocaleString(), change: '+12%', color: 'blue' },
         { label: 'Günlük Ciro', value: `₺${dailyRevenue.toLocaleString()}`, change: '+23%', color: 'green' },
         { label: 'Aktif Masa', value: activeTables.toString(), change: `/${tables.length}`, color: 'orange' },
         { label: 'Toplam Ürün', value: totalProducts.toString(), change: '+5%', color: 'purple' },
@@ -155,17 +155,13 @@ export default function AdminDashboard() {
                         Bugün (TR Saati)
                     </div>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-6">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
                     <div className="p-5 bg-blue-50/50 rounded-2xl border border-blue-100 relative overflow-hidden group">
                         <div className="absolute top-0 right-0 p-2 opacity-10 group-hover:opacity-20 transition-opacity">💵</div>
                         <span className="text-[11px] font-bold text-blue-500 uppercase tracking-widest mb-2 block">NAKİT</span>
                         <span className="text-3xl font-bold text-gray-900">₺{todayPaymentMethods.cash.toLocaleString()}</span>
                     </div>
-                    <div className="p-5 bg-purple-50/50 rounded-2xl border border-purple-100 relative overflow-hidden group">
-                        <div className="absolute top-0 right-0 p-2 opacity-10 group-hover:opacity-20 transition-opacity">💳</div>
-                        <span className="text-[11px] font-bold text-purple-500 uppercase tracking-widest mb-2 block">KREDİ KARTI</span>
-                        <span className="text-3xl font-bold text-gray-900">₺{todayPaymentMethods.credit.toLocaleString()}</span>
-                    </div>
+                    {/* Credit Card Removed as per request */}
                     <div className="p-5 bg-orange-50/50 rounded-2xl border border-orange-100 relative overflow-hidden group">
                         <div className="absolute top-0 right-0 p-2 opacity-10 group-hover:opacity-20 transition-opacity">🏦</div>
                         <span className="text-[11px] font-bold text-orange-500 uppercase tracking-widest mb-2 block">BANKA KARTI</span>

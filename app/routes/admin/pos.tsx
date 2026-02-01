@@ -12,7 +12,10 @@ import {
     HiOutlineListBullet,
     HiOutlineShoppingBag,
     HiOutlineDocumentText,
-    HiOutlineArrowDownTray
+    HiOutlineArrowDownTray,
+    HiOutlineBanknotes,
+    HiCreditCard,
+    HiPrinter
 } from "react-icons/hi2";
 import {
     tablesAPI,
@@ -28,7 +31,8 @@ import {
 
 // --- Types ---
 interface OrderItem {
-    id: string;
+    id: string; // Product ID
+    uniqueId?: string; // Unique instance ID
     name: string;
     price: number;
     quantity: number;
@@ -58,6 +62,9 @@ interface LocalTable {
 
 export default function POSPage() {
     const [tables, setTables] = useState<LocalTable[]>([]);
+    const [tableToClose, setTableToClose] = useState<number | null>(null);
+    const [showCloseTableModal, setShowCloseTableModal] = useState(false);
+    const [closeTableModalMode, setCloseTableModalMode] = useState<'confirm_close' | 'payment_success'>('confirm_close');
     const [products, setProducts] = useState<Product[]>([]);
     const [selectedTableId, setSelectedTableId] = useState<number | null>(null);
     const [showProductSelector, setShowProductSelector] = useState(false);
@@ -74,12 +81,13 @@ export default function POSPage() {
         paymentMethods: { cash: 0, credit: 0, debit: 0 }
     });
 
-    const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<'Nakit' | 'Kredi Kartı' | 'Banka Kartı'>('Nakit');
+    const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<'Nakit' | 'Banka Kartı'>('Nakit');
 
     // Takeaway State
     const [isTakeawaySelected, setIsTakeawaySelected] = useState(false);
     const [showTakeawayDetailPopup, setShowTakeawayDetailPopup] = useState(false);
     const [takeawayOrders, setTakeawayOrders] = useState<Order[]>([]);
+    const [allDailyOrders, setAllDailyOrders] = useState<Order[]>([]); // All orders for Z-Report
     const [dailyTakeawayTotal, setDailyTakeawayTotal] = useState(0);
     const [showTakeawayProductSelector, setShowTakeawayProductSelector] = useState(false);
     const [activeTakeawayItems, setActiveTakeawayItems] = useState<OrderItem[]>([]);
@@ -99,9 +107,12 @@ export default function POSPage() {
         return item.quantity;
     };
 
-    // Helper: Set payment quantity
-    const setPaymentQty = (itemId: string, qty: number) => {
-        setPaymentQuantities(prev => ({ ...prev, [itemId]: qty }));
+    // Helper: Generate ID
+    const generateId = () => typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).substring(2) + Date.now().toString(36);
+
+    // Helper: Set payment quantity (Still useful for partial payment of a single line item, though now items are 1-1 mostly)
+    const setPaymentQty = (uniqueId: string, qty: number) => {
+        setPaymentQuantities(prev => ({ ...prev, [uniqueId]: qty }));
     };
 
     useEffect(() => {
@@ -173,8 +184,14 @@ export default function POSPage() {
                 // Filter for pending requests
                 const pendingRequests = requestsData ? requestsData.filter(r => r.status === 'pending') : [];
 
-                const localTables: LocalTable[] = Array.from({ length: 20 }, (_, i) => {
-                    const tableNum = i + 1;
+                // Generate Restaurant Tables (1-20)
+                const restaurantTablesSource = Array.from({ length: 20 }, (_, i) => i + 1);
+                // Generate Workshop Tables (101-110)
+                const workshopTablesSource = Array.from({ length: 10 }, (_, i) => i + 101);
+
+                const allTableIds = [...restaurantTablesSource, ...workshopTablesSource];
+
+                const localTables: LocalTable[] = allTableIds.map(tableNum => {
                     const apiTable = tablesData ? tablesData.find(t => t.number === tableNum) : undefined;
 
                     // Find active order for this table
@@ -195,6 +212,7 @@ export default function POSPage() {
                             // Ensure items have category (might be missing in older orders)
                             items = parsedItems.map((pi: any) => ({
                                 ...pi,
+                                uniqueId: pi.uniqueId || generateId(),
                                 category: pi.category || 'Genel'
                             }));
                             // Parse paid items
@@ -245,6 +263,13 @@ export default function POSPage() {
                 // ONLY completed takeaway orders count towards the daily total $
                 const completedTakeawayOrders = todaysTakeawayOrders.filter(o => o.status === 'tamamlandı' || o.deliveryStatus === 'completed');
                 setDailyTakeawayTotal(completedTakeawayOrders.reduce((sum, o) => sum + (o.total || 0), 0));
+
+                // Store ALL today's orders for Z-Report (including closed/completed ones)
+                const todaysOrders = ordersData.filter(o => {
+                    const date = new Date(o.createdAt);
+                    return date.toDateString() === new Date().toDateString();
+                });
+                setAllDailyOrders(todaysOrders);
             } catch (finalError) {
                 console.error("Critical error in loadData finally block", finalError);
                 addLog(`Finally block crash: ${(finalError as Error).message}`);
@@ -272,6 +297,11 @@ export default function POSPage() {
                     paymentMethods: analyticsData.paymentMethods || { cash: 0, credit: 0, debit: 0 }
                 });
             }
+
+            // Refresh allDailyOrders for Z-Report
+            const todayStr = new Date().toDateString();
+            const todaysOrders = ordersData.filter(o => new Date(o.createdAt).toDateString() === todayStr);
+            setAllDailyOrders(todaysOrders);
 
             const activeOrders = ordersData.filter(o => o.status !== 'tamamlandı' && o.status !== 'iptal');
             const pendingRequests = requestsData.filter(r => r.status === 'pending');
@@ -382,7 +412,10 @@ export default function POSPage() {
         const table = tables.find(t => t.id === id);
         if (!table) return;
 
-        if (!confirm('Masayı kapatmak istediğinize emin misiniz?')) return;
+        // Logic moved to Modal
+        setTableToClose(id);
+        setShowCloseTableModal(true);
+        return;
 
         try {
             // If there's an active order, complete it
@@ -422,17 +455,16 @@ export default function POSPage() {
     };
 
     // Toggle item checkbox selection
-    const toggleItemSelection = (itemId: string, defaultQty: number = 0) => {
+    const toggleItemSelection = (uniqueId: string, defaultQty: number = 0) => {
         setSelectedItemIds(prev => {
             const newSet = new Set(prev);
-            if (newSet.has(itemId)) {
-                newSet.delete(itemId);
-                // Also clear quantity? Optional
+            if (newSet.has(uniqueId)) {
+                newSet.delete(uniqueId);
             } else {
-                newSet.add(itemId);
+                newSet.add(uniqueId);
                 // Initialize default full quantity for payment
-                if (!paymentQuantities[itemId]) {
-                    setPaymentQty(itemId, defaultQty);
+                if (!paymentQuantities[uniqueId]) {
+                    setPaymentQty(uniqueId, defaultQty);
                 }
             }
             return newSet;
@@ -442,42 +474,50 @@ export default function POSPage() {
     // Select/Deselect all items
     const toggleSelectAll = () => {
         if (!selectedTable) return;
+        // Check filtering logic? Assuming all items in table.items are visible
         if (selectedItemIds.size === selectedTable.items.length) {
             setSelectedItemIds(new Set());
             setPaymentQuantities({});
         } else {
             const allIds = new Set<string>();
             selectedTable.items.forEach(i => {
-                allIds.add(i.id);
-                if (!paymentQuantities[i.id]) {
-                    setPaymentQty(i.id, getRemainingQty(i, selectedTable.paidItems));
+                if (i.uniqueId) {
+                    allIds.add(i.uniqueId);
+                    if (!paymentQuantities[i.uniqueId]) {
+                        setPaymentQty(i.uniqueId, getRemainingQty(i, selectedTable.paidItems));
+                    }
                 }
             });
             setSelectedItemIds(allIds);
         }
     };
 
-    // Pay selected items (respecting manual qty if set)
-    const paySelectedItems = async () => {
+    // --- Payment Logic with Method Prompt ---
+    const [showPaymentMethodModal, setShowPaymentMethodModal] = useState(false);
+    const [pendingPaymentContext, setPendingPaymentContext] = useState<{
+        type: 'selected' | 'all';
+        tableId: number;
+    } | null>(null);
+
+    const initiatePaySelectedItems = () => {
         if (!selectedTable || !selectedTable.activeOrderId) return;
 
+        // Validation check before opening modal
         const manualQty = parseInt(manualPaymentQty);
-
-        // Get items that are currently selected
         const paymentData = selectedTable.items
-            .filter(item => selectedItemIds.has(item.id))
+            .filter(item => item.uniqueId && selectedItemIds.has(item.uniqueId))
             .map(item => {
-                // Priority: 1. Manual Qty Input, 2. Per-item Qty Selector, 3. Full Quantity
+                const uid = item.uniqueId!;
                 let qty = item.quantity;
                 if (!isNaN(manualQty) && manualQty > 0) {
                     qty = manualQty;
-                } else if (paymentQuantities[item.id] !== undefined) {
-                    qty = paymentQuantities[item.id];
+                } else if (paymentQuantities[uid] !== undefined) {
+                    qty = paymentQuantities[uid];
                 }
-
                 return {
                     id: item.id,
-                    quantity: Math.min(qty, item.quantity)
+                    quantity: Math.min(qty, item.quantity),
+                    uniqueId: uid
                 };
             });
 
@@ -486,62 +526,73 @@ export default function POSPage() {
             return;
         }
 
-        console.log('[DEBUG] paySelectedItems - manualQty:', manualQty);
-        console.log('[DEBUG] paySelectedItems - paymentData:', paymentData);
-
-        setPayingSelected(true);
-        try {
-            await ordersAPI.paySelected(selectedTable.activeOrderId, paymentData, selectedPaymentMethod);
-            setPayingSelected(false);
-            setPaymentQuantities({}); // Reset all quantities
-            setSelectedItemIds(new Set()); // Clear selections
-            setManualPaymentQty(''); // Clear manual input
-            alert('Ödeme alındı');
-            await loadData();
-        } catch (error) {
-            setPayingSelected(false);
-            console.error(error);
-            alert('Ödeme başarısız: ' + (error as Error).message);
-        }
+        setPendingPaymentContext({ type: 'selected', tableId: selectedTable.id });
+        setShowPaymentMethodModal(true);
     };
 
-    // Pay all items and close table
-    const payAllItems = async () => {
+    const initiatePayAllItems = () => {
         if (!selectedTable) return;
+        setPendingPaymentContext({ type: 'all', tableId: selectedTable.id });
+        setShowPaymentMethodModal(true);
+    };
 
-        setPayingAll(true);
-        try {
-            if (selectedTable.activeOrderId) {
-                await ordersAPI.payAll(selectedTable.activeOrderId, selectedPaymentMethod);
-            }
+    const processPayment = async (method: 'Nakit' | 'Banka Kartı') => {
+        const table = tables.find(t => t.id === pendingPaymentContext?.tableId);
+        if (!table || !pendingPaymentContext) return;
 
-            // After payment, ask if they want to close the table
-            if (confirm('Ödeme alındı. Masayı kapamak ister misiniz?')) {
-                // Deactivate table
-                await tablesAPI.deactivate(selectedTable.id);
+        setShowPaymentMethodModal(false);
 
-                // Clear any pending requests
-                if (selectedTable.pendingRequests && selectedTable.pendingRequests.length > 0) {
-                    await Promise.all(selectedTable.pendingRequests.map(r => requestsAPI.decline(r.id)));
-                }
+        if (pendingPaymentContext.type === 'selected') {
+            const manualQty = parseInt(manualPaymentQty);
+            const paymentData = table.items
+                .filter(item => item.uniqueId && selectedItemIds.has(item.uniqueId))
+                .map(item => {
+                    const uid = item.uniqueId!;
+                    let qty = item.quantity;
+                    if (!isNaN(manualQty) && manualQty > 0) {
+                        qty = manualQty;
+                    } else if (paymentQuantities[uid] !== undefined) {
+                        qty = paymentQuantities[uid];
+                    }
+                    return {
+                        id: item.id,
+                        quantity: Math.min(qty, item.quantity),
+                        uniqueId: uid
+                    };
+                });
 
-                // Update local state
-                setTables(prev => prev.map(t =>
-                    t.id === selectedTable.id ? { ...t, status: 'empty', items: [], paidItems: [], paidTotal: 0, startTime: undefined, alert: undefined, activeOrderId: undefined, pendingRequests: [] } : t
-                ));
-                setSelectedTableId(null);
-                setSelectedItemIds(new Set());
+            setPayingSelected(true);
+            try {
+                // Use the selected method
+                await ordersAPI.paySelected(table.activeOrderId!, paymentData, method);
+                setPayingSelected(false);
                 setPaymentQuantities({});
-            } else {
-                // If not closing, just refresh the data to show paid items
+                setSelectedItemIds(new Set());
+                setManualPaymentQty('');
+                alert('Ödeme alındı');
                 await loadData();
+            } catch (error) {
+                setPayingSelected(false);
+                alert('Ödeme başarısız: ' + (error as Error).message);
             }
-
-        } catch (error) {
-            alert('Toplu ödeme işlemi başarısız: ' + (error as Error).message);
-        } finally {
-            setPayingAll(false);
+        } else {
+            // Pay All
+            setPayingAll(true);
+            try {
+                if (table.activeOrderId) {
+                    await ordersAPI.payAll(table.activeOrderId, method);
+                }
+                setTableToClose(table.id);
+                setCloseTableModalMode('payment_success');
+                setShowCloseTableModal(true);
+                await loadData();
+            } catch (error) {
+                alert('Toplu ödeme işlemi başarısız: ' + (error as Error).message);
+            } finally {
+                setPayingAll(false);
+            }
         }
+        setPendingPaymentContext(null);
     };
 
     // Merge pending request into the table's items
@@ -568,32 +619,30 @@ export default function POSPage() {
         }
     };
 
+    const [isComplimentaryMode, setIsComplimentaryMode] = useState(false);
+
     const addItemToTable = async (product: Product) => {
         if (!selectedTableId) return;
 
         const table = tables.find(t => t.id === selectedTableId);
         if (!table) return;
 
-        // Optimistic update
+        // Add as new individual item (no grouping)
         const newItem: OrderItem = {
             id: product.id,
-            name: product.name,
-            price: product.price,
+            uniqueId: generateId(),
+            name: isComplimentaryMode ? `${product.name} (İkram)` : product.name,
+            price: isComplimentaryMode ? 0 : product.price,
             quantity: 1,
             category: product.category
         };
 
-        let newItems = [...table.items];
-        const existingIdx = newItems.findIndex(i => i.id === product.id);
-        if (existingIdx !== -1) {
-            newItems[existingIdx] = { ...newItems[existingIdx], quantity: newItems[existingIdx].quantity + 1 };
-        } else {
-            newItems.push(newItem);
-        }
+        let newItems = [...table.items, newItem];
 
         // Update local state immediately
         setTables(prev => prev.map(t => t.id === selectedTableId ? { ...t, items: newItems } : t));
         setShowProductSelector(false);
+        setIsComplimentaryMode(false); // Reset after adding
 
         // Sync to backend
         await syncTableItemsToBackend(table.id, table.activeOrderId, newItems);
@@ -883,13 +932,23 @@ export default function POSPage() {
                         <h2 className="text-2xl font-bold text-gray-800">Sipariş & POS Takibi</h2>
                         <p className="text-gray-500 text-sm">Gerçek zamanlı masa yönetimi ve satış noktası</p>
                     </div>
-                    <button
-                        onClick={() => setIsReportModalOpen(true)}
-                        className="px-4 py-2 bg-gray-900 text-white rounded-lg text-sm font-bold hover:bg-gray-800 transition-colors flex items-center gap-2 shadow-sm"
-                    >
-                        <HiOutlineListBullet className="w-5 h-5" />
-                        Gün Sonu Raporu
-                    </button>
+                    <div className="flex gap-2">
+                        <a
+                            href="/admin/qr"
+                            target="_blank"
+                            className="px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-bold hover:bg-indigo-500 transition-colors flex items-center gap-2 shadow-sm"
+                        >
+                            <HiPrinter className="w-5 h-5" />
+                            QR Kodları
+                        </a>
+                        <button
+                            onClick={() => setIsReportModalOpen(true)}
+                            className="px-4 py-2 bg-gray-900 text-white rounded-lg text-sm font-bold hover:bg-gray-800 transition-colors flex items-center gap-2 shadow-sm"
+                        >
+                            <HiOutlineListBullet className="w-5 h-5" />
+                            Gün Sonu Raporu
+                        </button>
+                    </div>
                 </div>
 
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
@@ -919,7 +978,8 @@ export default function POSPage() {
                     <HiOutlineSquares2X2 className="w-5 h-5" />
                     Masalar
                 </h3>
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4 pb-20">
+                {/* Restaurant Tables Area */}
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4 pb-8">
                     {/* Takeaway Card - First in Grid */}
                     <div
                         onClick={() => setIsTakeawaySelected(true)}
@@ -965,7 +1025,8 @@ export default function POSPage() {
                         </div>
                     </div>
 
-                    {tables.map(table => (
+                    {/* Restaurant Tables (1-99) */}
+                    {tables.filter(t => t.id < 100).map(table => (
                         <div
                             key={table.id}
                             onClick={() => (table.status === 'occupied' || table.alert) ? setSelectedTableId(table.id) : handleTableClick(table.id)}
@@ -1022,19 +1083,43 @@ export default function POSPage() {
                                                         </tr>
                                                     </thead>
                                                     <tbody className="divide-y divide-gray-50 text-gray-600">
-                                                        {table.items.map((item, idx) => (
-                                                            <tr key={`${item.id}-${idx}`} className="group/item">
-                                                                <td className="py-1.5 pr-2 truncate max-w-[80px]" title={item.name}>
-                                                                    {item.name}
-                                                                </td>
-                                                                <td className="py-1.5 text-center bg-gray-50/50 rounded">
-                                                                    {item.quantity}
-                                                                </td>
-                                                                <td className="py-1.5 text-right font-medium text-gray-900">
-                                                                    ₺{item.price * item.quantity}
-                                                                </td>
-                                                            </tr>
-                                                        ))}
+                                                        {/* Visual Explosion: Show each unit separately */
+                                                            table.items.flatMap((item, originalIndex) =>
+                                                                Array.from({ length: item.quantity }).map((_, splitIndex) => ({
+                                                                    ...item,
+                                                                    renderKey: `${item.uniqueId}-${originalIndex}-${splitIndex}`,
+                                                                    displayQuantity: 1
+                                                                }))
+                                                            )
+                                                                // Sort Logic: Anonymous items first, then by User Name A-Z
+                                                                .sort((a, b) => {
+                                                                    const aName = a.addedBy || 'Misafir';
+                                                                    const bName = b.addedBy || 'Misafir';
+                                                                    const aIsAnon = aName === 'Misafir';
+                                                                    const bIsAnon = bName === 'Misafir';
+                                                                    if (aIsAnon && !bIsAnon) return -1;
+                                                                    if (!aIsAnon && bIsAnon) return 1;
+                                                                    if (!aIsAnon && !bIsAnon) return aName.localeCompare(bName);
+                                                                    return 0;
+                                                                })
+                                                                .map((item, idx) => (
+                                                                    <tr key={item.renderKey || idx} className="group/item">
+                                                                        <td className="py-1.5 pr-2 truncate max-w-[80px]" title={item.name}>
+                                                                            {item.name}
+                                                                        </td>
+                                                                        <td className="py-1.5 text-center bg-gray-50/50 rounded text-xs">
+                                                                            {item.displayQuantity}
+                                                                            {item.addedBy && item.addedBy !== 'Misafir' && (
+                                                                                <div className="text-[10px] text-brand-primary font-bold leading-tight mt-0.5 truncate max-w-[50px] mx-auto">
+                                                                                    {item.addedBy.split(' ')[0]}
+                                                                                </div>
+                                                                            )}
+                                                                        </td>
+                                                                        <td className="py-1.5 text-right font-medium text-gray-900">
+                                                                            ₺{item.price * item.displayQuantity}
+                                                                        </td>
+                                                                    </tr>
+                                                                ))}
                                                     </tbody>
                                                 </table>
                                             ) : (
@@ -1064,6 +1149,140 @@ export default function POSPage() {
                                     <button
                                         onClick={(e) => { e.stopPropagation(); handleTableClick(table.id); }}
                                         className="px-4 py-2 bg-gray-200 text-gray-600 cursor-pointer text-xs font-bold rounded-lg hover:bg-brand-primary hover:text-white transition-colors"
+                                    >
+                                        Masa Aç
+                                    </button>
+                                </div>
+                            )}
+                        </div>
+                    ))}
+                </div>
+
+                {/* Workshop Tables Section */}
+                <h3 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2 border-t border-gray-200 pt-8">
+                    <HiOutlineSquares2X2 className="w-5 h-5 text-indigo-600" />
+                    Workshop Masaları
+                </h3>
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4 pb-20">
+                    {tables.filter(t => t.id >= 100).map(table => (
+                        <div
+                            key={table.id}
+                            onClick={() => (table.status === 'occupied' || table.alert) ? setSelectedTableId(table.id) : handleTableClick(table.id)}
+                            className={`
+                                relative p-4 rounded-xl border-2 transition-all hover:shadow-md select-none aspect-square flex flex-col justify-between group cursor-pointer
+                                ${table.status === 'occupied'
+                                    ? table.alert
+                                        ? 'bg-amber-50 border-amber-400 shadow-[0_0_15px_rgba(251,191,36,0.3)] animate-pulse'
+                                        : 'bg-white border-indigo-500' // Different border color for Workshop
+                                    : 'bg-indigo-50/30 border-dashed border-indigo-200 hover:border-indigo-300 hover:bg-indigo-50'
+                                }
+                            `}
+                        >
+                            <div className="flex justify-between items-start">
+                                <span className={`
+                                    w-auto px-2 h-8 flex items-center justify-center rounded-lg font-bold text-xs
+                                    ${table.status === 'occupied'
+                                        ? 'bg-indigo-600 text-white'
+                                        : 'bg-white text-indigo-400 border border-indigo-100'}`}>
+                                    WS {table.id % 100}
+                                </span>
+                                {table.status === 'occupied' && (
+                                    <span className="text-xs font-mono text-gray-500 bg-gray-100 px-1.5 py-0.5 rounded">
+                                        {getFormattedTime(table.startTime)}
+                                    </span>
+                                )}
+                            </div>
+
+                            {table.alert && (
+                                <div className="absolute top-2 right-2 animate-bounce">
+                                    <HiOutlineBell className="w-6 h-6 text-amber-600" />
+                                </div>
+                            )}
+
+                            {/* Content - Same structure but styled for workshop if needed */}
+                            {table.status === 'occupied' ? (
+                                <>
+                                    <div className="flex-1 overflow-hidden flex flex-col min-h-0 mb-8">
+                                        <div className="flex justify-between items-baseline mb-2 border-b border-indigo-100 pb-2">
+                                            <span className="text-xs text-indigo-400 font-bold uppercase">Toplam</span>
+                                            <span className="text-xl font-bold text-indigo-900">
+                                                ₺{calculateTotal(table.items)}
+                                            </span>
+                                        </div>
+
+                                        <div className="flex-1 overflow-y-auto pr-1 scrollbar-thin scrollbar-thumb-gray-200 scrollbar-track-transparent">
+                                            {table.items.length > 0 ? (
+                                                <table className="w-full text-xs">
+                                                    <thead className="sticky top-0 bg-white z-10 text-indigo-300 font-medium">
+                                                        <tr className="border-b border-indigo-50">
+                                                            <th className="pb-2 text-left w-1/2">Ürün</th>
+                                                            <th className="pb-2 text-center">Adet</th>
+                                                            <th className="pb-2 text-right">Tutar</th>
+                                                        </tr>
+                                                    </thead>
+                                                    <tbody className="divide-y divide-gray-50 text-gray-600">
+                                                        {table.items.flatMap((item, originalIndex) =>
+                                                            Array.from({ length: item.quantity }).map((_, splitIndex) => ({
+                                                                ...item,
+                                                                renderKey: `${item.uniqueId}-${originalIndex}-${splitIndex}`,
+                                                                displayQuantity: 1
+                                                            }))
+                                                        ).sort((a, b) => {
+                                                            const aName = a.addedBy || 'Misafir';
+                                                            const bName = b.addedBy || 'Misafir';
+                                                            const aIsAnon = aName === 'Misafir';
+                                                            const bIsAnon = bName === 'Misafir';
+                                                            if (aIsAnon && !bIsAnon) return -1;
+                                                            if (!aIsAnon && bIsAnon) return 1;
+                                                            if (!aIsAnon && !bIsAnon) return aName.localeCompare(bName);
+                                                            return 0;
+                                                        }).map((item, idx) => (
+                                                            <tr key={item.renderKey || idx} className="group/item">
+                                                                <td className="py-1.5 pr-2 truncate max-w-[80px]" title={item.name}>
+                                                                    {item.name}
+                                                                </td>
+                                                                <td className="py-1.5 text-center bg-gray-50/50 rounded text-xs">
+                                                                    {item.displayQuantity}
+                                                                    {item.addedBy && item.addedBy !== 'Misafir' && (
+                                                                        <div className="text-[10px] text-brand-primary font-bold leading-tight mt-0.5 truncate max-w-[50px] mx-auto">
+                                                                            {item.addedBy.split(' ')[0]}
+                                                                        </div>
+                                                                    )}
+                                                                </td>
+                                                                <td className="py-1.5 text-right font-medium text-gray-900">
+                                                                    ₺{item.price * item.displayQuantity}
+                                                                </td>
+                                                            </tr>
+                                                        ))}
+                                                    </tbody>
+                                                </table>
+                                            ) : (
+                                                <div className="text-xs text-indigo-300 italic text-center py-4">Sipariş yok</div>
+                                            )}
+                                        </div>
+                                    </div>
+
+                                    {/* Actions Overlay */}
+                                    <div className="absolute inset-x-0 bottom-0 p-2 bg-white/95 backdrop-blur-sm opacity-0 group-hover:opacity-100 transition-opacity flex flex-col gap-2 rounded-b-xl pb-3 pt-3 z-10 border-t border-gray-100">
+                                        <button
+                                            onClick={(e) => { e.stopPropagation(); setSelectedTableId(table.id); }}
+                                            className="w-full py-1.5 bg-indigo-600 text-white text-xs font-bold rounded hover:bg-indigo-700 shadow-sm"
+                                        >
+                                            Detay Gör
+                                        </button>
+                                        <button
+                                            onClick={(e) => { e.stopPropagation(); closeTable(table.id); }}
+                                            className="w-full py-1.5 bg-red-100 text-red-700 text-xs font-bold rounded hover:bg-red-200"
+                                        >
+                                            Masa Kapat
+                                        </button>
+                                    </div>
+                                </>
+                            ) : (
+                                <div className="h-full flex items-center justify-center">
+                                    <button
+                                        onClick={(e) => { e.stopPropagation(); handleTableClick(table.id); }}
+                                        className="px-4 py-2 bg-gray-200 text-gray-600 cursor-pointer text-xs font-bold rounded-lg hover:bg-indigo-600 hover:text-white transition-colors"
                                     >
                                         Masa Aç
                                     </button>
@@ -1212,72 +1431,75 @@ export default function POSPage() {
                                             </button>
                                         </div>
 
-                                        {selectedTable.items.map(item => {
-                                            const remaining = getRemainingQty(item, selectedTable.paidItems);
-                                            // If fully paid, stick to the "paid items" section logic or just hide here if we want only payable.
-                                            // But wait, "Paid Items" section (line 1035) logic uses `paidItems` array which has paid items.
-                                            // If an item is partially paid, it appears in BOTH lists?
-                                            // The `paidItems` section iterates `selectedTable.paidItems`.
-                                            // This loop iterates `selectedTable.items` (all items).
-                                            // We should filter out fully paid items here or show them differently?
-                                            // Let's show only if remaining > 0.
-                                            if (remaining <= 0) return null;
+                                        {/* Visual Explosion for Drawer: Show each unit separately */
+                                            selectedTable.items.flatMap((item, originalIndex) => {
+                                                const remaining = getRemainingQty(item, selectedTable.paidItems);
+                                                if (remaining <= 0) return [];
 
-                                            const currentPayQty = paymentQuantities[item.id] !== undefined ? paymentQuantities[item.id] : item.quantity;
+                                                // Explode based on REMAINING quantity
+                                                return Array.from({ length: remaining }).map((_, splitIndex) => ({
+                                                    ...item,
+                                                    quantity: 1, // Visual split: Treat as 1 unit
+                                                    originalQuantity: item.quantity, // Keep track of real quantity if needed
+                                                    renderKey: `${item.uniqueId || item.id}-${originalIndex}-${splitIndex}`
+                                                }));
+                                            }).sort((a, b) => {
+                                                const aName = (a as any).addedBy || 'Misafir';
+                                                const bName = (b as any).addedBy || 'Misafir';
+                                                const aIsAnon = aName === 'Misafir';
+                                                const bIsAnon = bName === 'Misafir';
+                                                if (aIsAnon && !bIsAnon) return -1;
+                                                if (!aIsAnon && bIsAnon) return 1;
+                                                if (!aIsAnon && !bIsAnon) return aName.localeCompare(bName);
+                                                return 0;
+                                            }).map(item => {
+                                                // Since we exploded by remaining, remaining effectively is 1 for this row/unit
+                                                // const remaining = 1; 
 
-                                            return (
-                                                <div
-                                                    key={item.id}
-                                                    className={`flex items-center justify-between p-3 bg-white border rounded-xl shadow-sm transition-all cursor-pointer ${selectedItemIds.has(item.id)
-                                                        ? 'border-brand-primary bg-brand-primary/5 ring-1 ring-brand-primary/20'
-                                                        : 'border-gray-100 hover:border-gray-200'
-                                                        }`}
-                                                    onClick={() => toggleItemSelection(item.id, item.quantity)}
-                                                >
-                                                    <div className="flex items-center gap-3">
-                                                        {/* Checkbox */}
-                                                        <div className={`w-5 h-5 rounded border-2 flex items-center justify-center transition-colors ${selectedItemIds.has(item.id)
-                                                            ? 'bg-brand-primary border-brand-primary'
-                                                            : 'border-gray-300 hover:border-gray-400'
-                                                            }`}>
-                                                            {selectedItemIds.has(item.id) && (
-                                                                <HiCheck className="w-3 h-3 text-white" />
-                                                            )}
-                                                        </div>
-                                                        <div>
-                                                            <div className="font-bold text-gray-900">{item.name}</div>
-                                                            <div className="text-xs text-brand-primary font-medium">₺{item.price}</div>
-                                                            <div className="text-[10px] text-gray-400">
-                                                                Adet: {item.quantity}
+                                                const currentPayQty = (item.uniqueId && paymentQuantities[item.uniqueId] !== undefined)
+                                                    ? paymentQuantities[item.uniqueId]
+                                                    : 1; // Default to 1 for this visual unit
+
+                                                return (
+                                                    <div
+                                                        key={item.renderKey}
+                                                        className={`flex items-center justify-between p-3 bg-white border rounded-xl shadow-sm transition-all cursor-pointer ${item.uniqueId && selectedItemIds.has(item.uniqueId)
+                                                            ? 'border-brand-primary bg-brand-primary/5 ring-1 ring-brand-primary/20'
+                                                            : 'border-gray-100 hover:border-gray-200'
+                                                            }`}
+                                                        onClick={() => item.uniqueId && toggleItemSelection(item.uniqueId, item.quantity)}
+                                                    >
+                                                        <div className="flex items-center gap-3">
+                                                            {/* Checkbox */}
+                                                            <div className={`w-5 h-5 rounded border-2 flex items-center justify-center transition-colors ${item.uniqueId && selectedItemIds.has(item.uniqueId)
+                                                                ? 'bg-brand-primary border-brand-primary'
+                                                                : 'border-gray-300 hover:border-gray-400'
+                                                                }`}>
+                                                                {item.uniqueId && selectedItemIds.has(item.uniqueId) && (
+                                                                    <HiCheck className="w-3 h-3 text-white" />
+                                                                )}
+                                                            </div>
+                                                            <div>
+                                                                <div className="flex items-center gap-2">
+                                                                    <div className="font-bold text-gray-900">{item.name}</div>
+                                                                    {(item as any).addedBy && (item as any).addedBy !== 'Misafir' && (
+                                                                        <span className="text-[10px] bg-brand-primary/10 text-brand-primary px-1.5 py-0.5 rounded font-bold uppercase">
+                                                                            {(item as any).addedBy.split(' ')[0]}
+                                                                        </span>
+                                                                    )}
+                                                                </div>
+                                                                <div className="text-xs text-brand-primary font-medium">₺{item.price}</div>
                                                             </div>
                                                         </div>
-                                                    </div>
 
-                                                    <div className="flex items-center gap-2">
-                                                        {/* Payment Quantity Selector - ALWAYS VISIBLE */}
-                                                        <div className="flex items-center gap-1 bg-green-50 rounded-lg p-1 border border-green-300" onClick={e => e.stopPropagation()}>
-                                                            <span className="text-[10px] text-green-700 font-bold px-1">ÖDE:</span>
-                                                            <button
-                                                                onClick={() => setPaymentQty(item.id, Math.max(0, currentPayQty - 1))}
-                                                                className="w-7 h-7 flex items-center justify-center bg-white rounded shadow-sm text-green-700 hover:bg-green-100 font-bold text-lg"
-                                                            >
-                                                                -
-                                                            </button>
-                                                            <span className="w-10 text-center text-lg font-bold text-green-900">{currentPayQty}</span>
-                                                            <button
-                                                                onClick={() => setPaymentQty(item.id, Math.min(item.quantity, currentPayQty + 1))}
-                                                                className="w-7 h-7 flex items-center justify-center bg-white rounded shadow-sm text-green-700 hover:bg-green-100 font-bold text-lg"
-                                                            >
-                                                                +
-                                                            </button>
+                                                        <div className="flex items-center gap-2">
+                                                            <span className="font-bold text-gray-900 min-w-[60px] text-right">
+                                                                ₺{item.price * currentPayQty}
+                                                            </span>
                                                         </div>
-                                                        <span className="font-bold text-gray-900 min-w-[60px] text-right">
-                                                            ₺{item.price * currentPayQty}
-                                                        </span>
                                                     </div>
-                                                </div>
-                                            );
-                                        })}
+                                                );
+                                            })}
                                     </>
                                 )}
                             </div>
@@ -1347,7 +1569,7 @@ export default function POSPage() {
                                             </div>
                                         )}
 
-                                        <div className="flex justify-between items-center text-xl font-bold text-red-600 pt-1">
+                                        <div className="flex justify-between items-center text-lg font-bold text-red-600 pt-1">
                                             <span>KALAN TUTAR</span>
                                             <span>₺{calculateTotal(selectedTable.items).toFixed(2)}</span>
                                         </div>
@@ -1356,8 +1578,8 @@ export default function POSPage() {
                                     {/* Payment Method Selector */}
                                     <div className="pt-2 border-t border-gray-100">
                                         <p className="text-[10px] font-bold text-gray-400 uppercase mb-2">Ödeme Yöntemi</p>
-                                        <div className="grid grid-cols-3 gap-2">
-                                            {(['Nakit', 'Kredi Kartı', 'Banka Kartı'] as const).map(method => (
+                                        <div className="grid grid-cols-2 gap-2">
+                                            {(['Nakit', 'Banka Kartı'] as const).map(method => (
                                                 <button
                                                     key={method}
                                                     onClick={() => setSelectedPaymentMethod(method)}
@@ -1375,7 +1597,7 @@ export default function POSPage() {
                                     {/* Payment Buttons */}
                                     <div className="grid grid-cols-2 gap-3 pt-2">
                                         <button
-                                            onClick={paySelectedItems}
+                                            onClick={initiatePaySelectedItems}
                                             disabled={selectedItemIds.size === 0 || payingSelected}
                                             className={`py-3 font-bold rounded-xl transition-all flex items-center justify-center gap-2 shadow-sm ${selectedItemIds.size > 0
                                                 ? 'bg-brand-primary text-white hover:bg-brand-primary/90 shadow-brand-primary/30'
@@ -1387,7 +1609,7 @@ export default function POSPage() {
                                         </button>
 
                                         <button
-                                            onClick={payAllItems}
+                                            onClick={initiatePayAllItems}
                                             disabled={payingAll || (selectedTable.items.length === 0 && selectedTable.paidTotal === 0)}
                                             className="py-3 bg-green-500 text-white font-bold rounded-xl hover:bg-green-600 transition-all flex items-center justify-center gap-2 shadow-sm shadow-green-500/30 disabled:opacity-50 disabled:cursor-not-allowed"
                                         >
@@ -1408,12 +1630,25 @@ export default function POSPage() {
                                         Kapat
                                     </button>
                                 </div>
-                            </div>         {/* Product Selector Overlay */}
+                            </div>
+
+                            {/* Product Selector Overlay */}
                             {showProductSelector && (
                                 <div className="absolute inset-x-0 bottom-0 top-20 bg-white rounded-t-2xl shadow-2xl z-20 flex flex-col animate-in slide-in-from-bottom duration-300">
-                                    <div className="p-4 border-b border-gray-100 flex items-center justify-between">
-                                        <h3 className="font-bold text-lg">Ürün Seç</h3>
-                                        <button onClick={() => setShowProductSelector(false)} className="p-2 bg-gray-100 rounded-full">
+                                    <div className="p-4 border-b border-gray-100 flex items-center justify-between bg-gray-50/50">
+                                        <div className="flex items-center gap-4">
+                                            <label className="flex items-center gap-2 cursor-pointer select-none bg-indigo-50 px-3 py-1.5 rounded-lg border border-indigo-100 hover:bg-indigo-100 transition-colors">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={isComplimentaryMode}
+                                                    onChange={(e) => setIsComplimentaryMode(e.target.checked)}
+                                                    className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 border-gray-300"
+                                                />
+                                                <span className="text-sm font-bold text-indigo-700">İkram</span>
+                                            </label>
+                                            <h3 className="font-bold text-lg">Ürün Seç</h3>
+                                        </div>
+                                        <button onClick={() => { setShowProductSelector(false); setIsComplimentaryMode(false); }} className="p-2 bg-gray-100 rounded-full hover:bg-gray-200 transition-colors">
                                             <HiXMark className="w-5 h-5" />
                                         </button>
                                     </div>
@@ -1433,7 +1668,7 @@ export default function POSPage() {
                                 </div>
                             )}
                         </div>
-                    </div>
+                    </div >
                 )
             }
 
@@ -1603,8 +1838,8 @@ export default function POSPage() {
                                 {/* Payment Method Selector (Batch) */}
                                 <div className="bg-white p-3 rounded-xl border border-gray-200 shadow-sm">
                                     <p className="text-[10px] font-bold text-gray-400 uppercase mb-2">Varsayılan Ödeme Yöntemi</p>
-                                    <div className="grid grid-cols-3 gap-2">
-                                        {(['Nakit', 'Kredi Kartı', 'Banka Kartı'] as const).map(method => (
+                                    <div className="grid grid-cols-2 gap-2">
+                                        {(['Nakit', 'Banka Kartı'] as const).map(method => (
                                             <button
                                                 key={method}
                                                 onClick={() => setSelectedPaymentMethod(method)}
@@ -1781,41 +2016,40 @@ export default function POSPage() {
                                                         </div>
                                                         <div className="divide-y divide-gray-50">
                                                             {items.map(item => (
-                                                                <div key={item.id} className="p-3 pl-10 flex flex-col gap-2 bg-white">
-                                                                    <div className="flex items-center justify-between">
-                                                                        <div className="min-w-0 flex-1">
-                                                                            <div className="flex items-center gap-2">
-                                                                                <span className={`font-bold text-sm truncate ${item.isIkram ? 'text-blue-600' : 'text-gray-900'}`}>
-                                                                                    {item.name}
-                                                                                </span>
-                                                                                {item.isIkram && <span className="text-[10px] bg-blue-100 text-blue-600 px-1 rounded uppercase font-bold">İkram</span>}
-                                                                            </div>
+                                                                <div key={item.id} className="p-3 bg-white border border-gray-100 rounded-xl shadow-sm mb-2 last:mb-0">
+                                                                    <div className="flex items-center justify-between mb-2">
+                                                                        <div className="flex items-center gap-2 min-w-0">
+                                                                            <span className={`font-bold text-sm truncate ${item.isIkram ? 'text-blue-600' : 'text-gray-900'}`}>
+                                                                                {item.name}
+                                                                            </span>
+                                                                            {item.isIkram && <span className="text-[10px] bg-blue-100 text-blue-600 px-1.5 py-0.5 rounded uppercase font-bold tracking-wide">İkram</span>}
                                                                         </div>
                                                                         <span className={`font-bold text-sm ${item.isIkram ? 'line-through text-gray-400' : 'text-gray-900'}`}>
                                                                             ₺{(item.price * item.quantity).toFixed(2)}
                                                                         </span>
                                                                     </div>
+
                                                                     <div className="flex items-center justify-between">
-                                                                        <div className="flex items-center gap-1 bg-gray-100 rounded p-0.5">
+                                                                        <div className="flex items-center gap-1 bg-gray-50 rounded-lg p-1 border border-gray-200">
                                                                             <button
                                                                                 onClick={() => updateTakeawayOrderQuantity(order.id, item.id, -1)}
-                                                                                className="w-5 h-5 flex items-center justify-center rounded hover:bg-white text-xs"
+                                                                                className="w-7 h-7 flex items-center justify-center bg-white rounded shadow-sm text-gray-700 hover:text-red-600 hover:bg-red-50 transition-colors"
                                                                             >
-                                                                                {item.quantity === 1 ? <HiOutlineTrash className="w-3 h-3 text-red-500" /> : <HiOutlineMinus className="w-3 h-3" />}
+                                                                                {item.quantity === 1 ? <HiOutlineTrash className="w-4 h-4" /> : <HiOutlineMinus className="w-4 h-4" />}
                                                                             </button>
-                                                                            <span className="text-xs font-bold w-4 text-center">{item.quantity}</span>
+                                                                            <span className="w-8 text-center font-bold text-gray-900">{item.quantity}</span>
                                                                             <button
                                                                                 onClick={() => updateTakeawayOrderQuantity(order.id, item.id, 1)}
-                                                                                className="w-5 h-5 flex items-center justify-center rounded hover:bg-white text-xs"
+                                                                                className="w-7 h-7 flex items-center justify-center bg-white rounded shadow-sm text-gray-700 hover:text-green-600 hover:bg-green-50 transition-colors"
                                                                             >
-                                                                                <HiOutlinePlus className="w-3 h-3" />
+                                                                                <HiOutlinePlus className="w-4 h-4" />
                                                                             </button>
                                                                         </div>
                                                                         <button
                                                                             onClick={() => toggleTakeawayIkram(order.id, item.id)}
-                                                                            className={`px-2 py-0.5 rounded text-[10px] font-bold transition-colors ${item.isIkram
-                                                                                ? 'bg-blue-600 text-white'
-                                                                                : 'bg-blue-50 text-blue-600 border border-blue-200 hover:bg-blue-100'
+                                                                            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${item.isIkram
+                                                                                ? 'bg-blue-600 text-white shadow-blue-500/30'
+                                                                                : 'bg-blue-50 text-blue-600 border border-blue-100 hover:bg-blue-100'
                                                                                 }`}
                                                                         >
                                                                             İkram
@@ -2041,6 +2275,255 @@ export default function POSPage() {
                     </div>
                 )
             }
+            {/* Close Table Confirmation Modal */}
+            {
+                showCloseTableModal && tableToClose !== null && (
+                    <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
+                        <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm overflow-hidden animate-in zoom-in-95 duration-200">
+                            <div className={`p-6 text-center ${closeTableModalMode === 'payment_success' ? 'bg-green-50' : 'bg-red-50'}`}>
+                                <div className={`w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4 ${closeTableModalMode === 'payment_success' ? 'bg-green-100' : 'bg-red-100'}`}>
+                                    {closeTableModalMode === 'payment_success' ? (
+                                        <HiCheck className="w-8 h-8 text-green-600" />
+                                    ) : (
+                                        <HiOutlineTrash className="w-8 h-8 text-red-600" />
+                                    )}
+                                </div>
+                                <h3 className="text-xl font-bold text-gray-900 mb-2">
+                                    {closeTableModalMode === 'payment_success' ? 'Ödeme Başarılı!' : 'Masayı Kapat?'}
+                                </h3>
+                                <p className="text-gray-500 text-sm">
+                                    {closeTableModalMode === 'payment_success'
+                                        ? 'Ödeme işlemi tamamlandı. Masayı kapatmak ister misiniz?'
+                                        : 'Bu masayı kapatmak istediğinize emin misiniz?'}
+                                </p>
+                            </div>
+                            <div className="p-4 bg-white border-t border-gray-100 flex gap-3">
+                                <button
+                                    onClick={() => {
+                                        setShowCloseTableModal(false);
+                                        setTableToClose(null);
+                                        setCloseTableModalMode('confirm_close'); // Reset default
+                                        // If payment success, we might want to refresh? Already refreshed in payAllItems
+                                    }}
+                                    className="flex-1 py-3 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold rounded-xl transition-colors"
+                                >
+                                    İptal
+                                </button>
+                                <button
+                                    onClick={async () => {
+                                        if (tableToClose) {
+                                            // Execute Close logic
+                                            const id = tableToClose;
+                                            const table = tables.find(t => t.id === id);
+
+                                            try {
+                                                // Logic duplicated from old closeTable, simplified
+                                                if (table?.activeOrderId && closeTableModalMode !== 'payment_success') {
+                                                    // If explicitly closing without payAllItems (which already paid), maybe just close?
+                                                    // Original logic forced completion.
+                                                    await ordersAPI.update(table.activeOrderId, {
+                                                        status: 'tamamlandı',
+                                                        deliveryStatus: 'completed'
+                                                    });
+                                                } else if (table && table.items.length > 0 && !table.activeOrderId) {
+                                                    await ordersAPI.create({
+                                                        tableNumber: id,
+                                                        items: JSON.stringify(table.items),
+                                                        total: calculateTotal(table.items),
+                                                        status: 'tamamlandı',
+                                                        deliveryStatus: 'completed',
+                                                    });
+                                                }
+
+                                                await tablesAPI.deactivate(id);
+                                                if (table?.pendingRequests) {
+                                                    await Promise.all(table.pendingRequests.map(r => requestsAPI.decline(r.id)));
+                                                }
+
+                                                setTables(prev => prev.map(t =>
+                                                    t.id === id ? { ...t, status: 'empty', items: [], paidItems: [], paidTotal: 0, startTime: undefined, alert: undefined, activeOrderId: undefined, pendingRequests: [] } : t
+                                                ));
+                                                setSelectedTableId(null);
+                                                setSelectedItemIds(new Set());
+                                                setPaymentQuantities({});
+
+                                            } catch (e) {
+                                                alert('Masa kapatılamadı');
+                                            }
+                                        }
+                                        setShowCloseTableModal(false);
+                                        setTableToClose(null);
+                                    }}
+                                    className={`flex-1 py-3 font-bold text-white rounded-xl transition-colors shadow-lg ${closeTableModalMode === 'payment_success' ? 'bg-green-600 hover:bg-green-700 shadow-green-500/30' : 'bg-red-600 hover:bg-red-700 shadow-red-500/30'}`}
+                                >
+                                    {closeTableModalMode === 'payment_success' ? 'Evet, Kapat' : 'Evet, Kapat'}
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                )
+            }
+
+            {/* Payment Method Selection Modal */}
+            {showPaymentMethodModal && (
+                <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-in fade-in duration-200">
+                    <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm overflow-hidden animate-in zoom-in-95 duration-200">
+                        <div className="p-6 text-center border-b border-gray-100">
+                            <h3 className="text-xl font-bold text-gray-900 mb-1">Ödeme Yöntemi Seçin</h3>
+                            <p className="text-gray-500 text-sm">
+                                {pendingPaymentContext?.type === 'all' ? 'Tüm masayı ödemek için:' : 'Seçili ürünleri ödemek için:'}
+                            </p>
+                        </div>
+                        <div className="p-6 grid gap-3 hover:bg-white">
+                            <button
+                                onClick={() => processPayment('Nakit')}
+                                className="w-full py-4 bg-green-50 hover:bg-green-100 border border-green-200 text-green-700 rounded-xl font-bold flex items-center justify-center gap-3 transition-colors group"
+                            >
+                                <div className="w-10 h-10 bg-white rounded-full flex items-center justify-center shadow-sm group-hover:scale-110 transition-transform">
+                                    <HiOutlineBanknotes className="w-6 h-6" />
+                                </div>
+                                <span className="text-lg">NAKİT</span>
+                            </button>
+                            <button
+                                onClick={() => processPayment('Banka Kartı')}
+                                className="w-full py-4 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 rounded-xl font-bold flex items-center justify-center gap-3 transition-colors group"
+                            >
+                                <div className="w-10 h-10 bg-white rounded-full flex items-center justify-center shadow-sm group-hover:scale-110 transition-transform">
+                                    <HiCreditCard className="w-6 h-6" />
+                                </div>
+                                <span className="text-lg">BANKA KARTI</span>
+                            </button>
+                        </div>
+                        <div className="p-4 bg-gray-50 border-t border-gray-100">
+                            <button
+                                onClick={() => { setShowPaymentMethodModal(false); setPendingPaymentContext(null); }}
+                                className="w-full py-3 text-gray-500 font-bold hover:text-gray-800 transition-colors"
+                            >
+                                İptal
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+            {/* Report Modal */}
+            {isReportModalOpen && (
+                <div className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
+                    <div className="bg-white rounded-2xl shadow-2xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-200">
+                        <div className="p-6 border-b border-gray-100 flex justify-between items-center bg-gray-50">
+                            <div>
+                                <h3 className="text-xl font-bold text-gray-900">Gün Sonu Raporu (Z-Raporu)</h3>
+                                <p className="text-sm text-gray-500">{new Date().toLocaleDateString('tr-TR', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}</p>
+                            </div>
+                            <button onClick={() => setIsReportModalOpen(false)} className="p-2 hover:bg-gray-200 rounded-full transition-colors">
+                                <HiXMark className="w-6 h-6 text-gray-500" />
+                            </button>
+                        </div>
+
+                        <div id="z-report-print-area" className="flex-1 overflow-y-auto p-6 space-y-8">
+                            {/* Summary Cards */}
+                            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                                <div className="p-4 bg-blue-50 rounded-xl border border-blue-100">
+                                    <div className="text-xs font-bold text-blue-600 uppercase">Toplam Ciro</div>
+                                    <div className="text-2xl font-bold text-gray-900">₺{dailyStats.totalRevenue.toLocaleString('tr-TR')}</div>
+                                </div>
+                                <div className="p-4 bg-purple-50 rounded-xl border border-purple-100">
+                                    <div className="text-xs font-bold text-purple-600 uppercase">Toplam Sipariş</div>
+                                    <div className="text-2xl font-bold text-gray-900">{dailyStats.totalOrders}</div>
+                                </div>
+                                <div className="p-4 bg-green-50 rounded-xl border border-green-100">
+                                    <div className="text-xs font-bold text-green-600 uppercase">Nakit</div>
+                                    <div className="text-2xl font-bold text-gray-900">₺{dailyStats.paymentMethods.cash.toLocaleString('tr-TR')}</div>
+                                </div>
+                                <div className="p-4 bg-indigo-50 rounded-xl border border-indigo-100">
+                                    <div className="text-xs font-bold text-indigo-600 uppercase">Kredi/Banka</div>
+                                    <div className="text-2xl font-bold text-gray-900">₺{(dailyStats.paymentMethods.credit + dailyStats.paymentMethods.debit).toLocaleString('tr-TR')}</div>
+                                </div>
+                            </div>
+
+                            {/* Order List */}
+                            <div>
+                                <h4 className="font-bold text-gray-800 mb-4 border-b pb-2">Sipariş Dökümü</h4>
+                                <div className="border rounded-lg overflow-hidden">
+                                    <table className="w-full text-sm text-left">
+                                        <thead className="bg-gray-50 text-gray-600 font-bold border-b border-gray-200">
+                                            <tr>
+                                                <th className="p-3">Saat</th>
+                                                <th className="p-3">Masa / Tür</th>
+                                                <th className="p-3">İçerik</th>
+                                                <th className="p-3 text-right">Tutar</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody className="divide-y divide-gray-100">
+                                            {allDailyOrders.length === 0 && (
+                                                <tr>
+                                                    <td colSpan={4} className="p-6 text-center text-gray-400 italic">Bugün sipariş bulunmamaktadır.</td>
+                                                </tr>
+                                            )}
+                                            {allDailyOrders.map(o => {
+                                                const isTakeaway = !o.tableNumber || Number(o.tableNumber) === 0;
+                                                const statusBadge = o.status === 'tamamlandı'
+                                                    ? 'bg-green-100 text-green-700'
+                                                    : (o.status === 'iptal' ? 'bg-red-100 text-red-700' : 'bg-yellow-100 text-yellow-700');
+                                                return (
+                                                    <tr key={o.id} className="hover:bg-gray-50">
+                                                        <td className="p-3 font-mono text-gray-500">{new Date(o.createdAt).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })}</td>
+                                                        <td className="p-3">
+                                                            {isTakeaway ? (
+                                                                <span className="bg-orange-100 text-orange-700 px-2 py-0.5 rounded text-xs font-bold">Paket</span>
+                                                            ) : (
+                                                                <span className="bg-blue-100 text-blue-700 px-2 py-0.5 rounded text-xs font-bold">Masa {o.tableNumber}</span>
+                                                            )}
+                                                            <span className={`ml-2 px-2 py-0.5 rounded text-xs font-medium ${statusBadge}`}>{o.status}</span>
+                                                        </td>
+                                                        <td className="p-3 text-gray-600 truncate max-w-[200px]">
+                                                            {JSON.parse(o.items || '[]').map((i: any) => {
+                                                                const userName = i.addedBy && i.addedBy !== 'Misafir' ? ` [${i.addedBy.split(' ')[0]}]` : '';
+                                                                return `${i.quantity}x ${i.name}${userName}`;
+                                                            }).join(', ')}
+                                                        </td>
+                                                        <td className="p-3 text-right font-bold">₺{o.paidTotal || o.total}</td>
+                                                    </tr>
+                                                );
+                                            })}
+                                        </tbody>
+                                    </table>
+                                </div>
+                                <p className="text-xs text-gray-400 mt-2 italic">Toplam {allDailyOrders.length} sipariş listelenmektedir.</p>
+                            </div>
+                        </div>
+
+                        <div className="p-6 border-t border-gray-100 bg-gray-50 flex justify-end gap-3">
+                            <button
+                                onClick={() => {
+                                    const printContent = document.getElementById('z-report-print-area');
+                                    const win = window.open('', '', 'height=700,width=1000');
+                                    if (win && printContent) {
+                                        win.document.write('<html><head><title>Z-Raporu</title>');
+                                        win.document.write('<link href="https://cdn.jsdelivr.net/npm/tailwindcss@2.2.19/dist/tailwind.min.css" rel="stylesheet">');
+                                        win.document.write('<style>@media print { body { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }</style>');
+                                        win.document.write('</head><body class="p-8">');
+                                        win.document.write('<div class="text-center mb-8"><h1 class="text-3xl font-bold">MODART</h1><h2 class="text-xl">Gün Sonu Raporu</h2></div>');
+                                        win.document.write(printContent.innerHTML);
+                                        win.document.write('</body></html>');
+                                        win.document.close();
+                                        win.print();
+                                    }
+                                }}
+                                className="px-6 py-2.5 bg-gray-900 text-white font-bold rounded-xl hover:bg-black flex items-center gap-2"
+                            >
+                                <HiOutlineArrowDownTray className="w-5 h-5" />
+                                Yazdır / PDF
+                            </button>
+                            <button
+                                onClick={() => setIsReportModalOpen(false)}
+                                className="px-6 py-2.5 bg-gray-200 text-gray-700 font-bold rounded-xl hover:bg-gray-300"
+                            >
+                                Kapat
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div >
     );
 }

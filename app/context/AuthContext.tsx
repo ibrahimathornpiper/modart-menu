@@ -4,6 +4,7 @@ import { authAPI } from '../services/api';
 
 interface User {
     username: string;
+    name?: string;
     email?: string;
     role: string;
     segment?: string;

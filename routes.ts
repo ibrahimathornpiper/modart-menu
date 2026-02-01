@@ -270,7 +270,9 @@ router.delete('/categories/:id', async (req, res) => {
 // ============ WORKSHOPS ============
 router.get('/workshops', async (req, res) => {
     try {
-        const workshops = await prisma.workshop.findMany();
+        const workshops = await prisma.workshop.findMany({
+            orderBy: { date: 'desc' }
+        });
         res.json(workshops);
     } catch (error) {
         res.status(500).json({ error: 'Failed to fetch workshops' });
@@ -331,32 +333,74 @@ router.post('/workshops/:id/register', async (req, res) => {
         let customerId = rest.customerId;
 
         // Try to link to a customer if userId is provided and looks like a Customer ID
-        if (!customerId && userId && typeof userId === 'string') {
-            const customer = await prisma.customer.findUnique({ where: { id: userId } });
-            if (customer) {
-                customerId = customer.id;
+        // OR if contact details are provided, find/create customer
+        if (!customerId) {
+            if (userId && typeof userId === 'string') {
+                const customer = await prisma.customer.findUnique({ where: { id: userId } });
+                if (customer) {
+                    customerId = customer.id;
+                }
+            } else if (rest.email || rest.phone) {
+                // Auto-link/Create customer for guest registrations
+                try {
+                    const linked = await getOrCreateUser({
+                        name: rest.userName,
+                        email: rest.email,
+                        phone: rest.phone
+                    });
+                    if (linked) customerId = linked.id;
+                } catch (e) {
+                    console.error("Auto-link customer failed", e);
+                }
             }
         }
 
-        const registration = await prisma.workshopRegistration.create({
-            data: {
-                workshopId: id,
-                customerId, // Optional link
-                userName: rest.userName || 'Unknown', // Required field
-                guestCount: rest.guestCount || 1,
-                guestNames: rest.guestNames || [],
-                email: rest.email,
-                phone: rest.phone
+        // Get the target workshop to check for groupId
+        const targetWorkshop = await prisma.workshop.findUnique({ where: { id } });
+        if (!targetWorkshop) return res.status(404).json({ error: 'Workshop not found' });
+
+        // Determine target workshop IDs (Single or Group)
+        let targetWorkshopIds = [id];
+        if (targetWorkshop.groupId) {
+            const groupWorkshops = await prisma.workshop.findMany({
+                where: { groupId: targetWorkshop.groupId },
+                select: { id: true }
+            });
+            targetWorkshopIds = groupWorkshops.map(w => w.id);
+        }
+
+        const results = [];
+
+        // Register for all targets
+        for (const wId of targetWorkshopIds) {
+            // Check if already registered
+            const existing = await prisma.workshopRegistration.findFirst({
+                where: { workshopId: wId, OR: [{ customerId: customerId || 'xxx' }, { email: rest.email || 'xxx' }] }
+            });
+
+            if (!existing) {
+                const registration = await prisma.workshopRegistration.create({
+                    data: {
+                        workshopId: wId,
+                        customerId, // Optional link
+                        userName: rest.userName || 'Unknown', // Required field
+                        guestCount: rest.guestCount || 1,
+                        guestNames: rest.guestNames || [],
+                        email: rest.email,
+                        phone: rest.phone
+                    }
+                });
+
+                // Update workshop enrolled count
+                await prisma.workshop.update({
+                    where: { id: wId },
+                    data: { enrolled: { increment: rest.guestCount || 1 } }
+                });
+                results.push(registration);
             }
-        });
+        }
 
-        // Update workshop enrolled count
-        await prisma.workshop.update({
-            where: { id },
-            data: { enrolled: { increment: rest.guestCount || 1 } }
-        });
-
-        res.json({ success: true, registration });
+        res.json({ success: true, count: results.length });
     } catch (error) {
         console.error(error);
         res.status(500).json({ error: 'Registration failed' });
@@ -523,6 +567,7 @@ router.post('/auth/login', async (req, res) => {
             user: {
                 id: user.id,
                 username: user.username,
+                name: user.name,
                 role: user.role,
                 permissions: parsedPermissions
             }
@@ -534,17 +579,27 @@ router.post('/auth/login', async (req, res) => {
 });
 
 router.post('/auth/register', async (req, res) => {
-    const { username, password, email } = req.body;
+    const { username, password, email, name, phone } = req.body;
     try {
         const existingUser = await prisma.user.findUnique({ where: { username } });
         if (existingUser) return res.status(400).json({ message: 'User exists' });
 
         const hashedPassword = bcrypt.hashSync(password, 10);
         const user = await prisma.user.create({
-            data: { username, password: hashedPassword, email }
+            data: { username, password: hashedPassword, email, name }
         });
+
+        // Create Customer Record for Admin Panel Visibility
+        // Use helper if available, or manual create
+        await getOrCreateUser({
+            name: name || username, // Fallback to username if name not provided
+            email: email,
+            phone: phone
+        });
+
         res.json({ success: true, user: { id: user.id, username: user.username } });
     } catch (error) {
+        console.error('Registration error:', error);
         res.status(500).json({ message: 'Registration failed' });
     }
 });
@@ -558,12 +613,37 @@ router.get('/customers', async (req, res) => {
                     select: { id: true, total: true, paidTotal: true, status: true }
                 },
                 registrations: {
-                    include: { workshop: { select: { date: true } } }
+                    include: {
+                        workshop: { select: { date: true, price: true, title: true } }
+                    }
                 }
             }
         });
 
         const enhanced = customers.map((c: any) => {
+            // Recalculate Stats Dynamically
+            const ordersCount = c.orders.length;
+            const workshopsAttended = c.registrations.filter((r: any) => r.attended).length;
+
+            // Total Spent: Paid Orders + Paid Workshops
+            // Total Spent: Paid Orders + Paid Workshops
+            const ordersTotal = c.orders.reduce((sum: number, o: any) => sum + (Number(o.paidTotal) || 0), 0);
+
+            const workshopsTotal = c.registrations.reduce((sum: number, r: any) => {
+                if (r.paid && r.workshop?.price) {
+                    return sum + (Number(r.workshop.price) * (r.guestCount || 1));
+                }
+                return sum;
+            }, 0);
+
+            const totalSpent = ordersTotal + workshopsTotal;
+            // Diagnostic log
+            if (c.email === 'ibrahimm1@hornpiper.com') {
+                console.log(`[Diagnostic] Customer ${c.email}: OrdersTotal=${ordersTotal}, WorkshopsTotal=${workshopsTotal}, FinalTotal=${totalSpent}`);
+            }
+            // console.log(`Debug Customer ${c.name}: Orders=${ordersTotal}, Workshops=${workshopsTotal}, Total=${totalSpent}`);
+
+
             // Debt: If any order is not 'tamamlandı' and not fully paid? 
             // Or strict: paidTotal < total.
             const hasDebt = c.orders.some((o: any) => o.paidTotal < o.total);
@@ -578,9 +658,16 @@ router.get('/customers', async (req, res) => {
                 return workshopDate < now && !r.attended;
             });
 
-            // Remove heavy arrays before sending
             const { orders, registrations, ...rest } = c;
-            return { ...rest, hasDebt, hasAbsenteeism };
+            // Overwrite stored values with calculated ones
+            return {
+                ...rest,
+                totalSpent,
+                ordersCount,
+                workshopsAttended,
+                hasDebt,
+                hasAbsenteeism
+            };
         });
 
         res.json(enhanced);
@@ -630,7 +717,14 @@ router.get('/customers/:id/orders', async (req, res) => {
             where: { customerId: id },
             orderBy: { createdAt: 'desc' }
         });
-        res.json(orders);
+
+        // Parse items JSON
+        const parsedOrders = orders.map(o => ({
+            ...o,
+            items: typeof o.items === 'string' ? JSON.parse(o.items) : o.items
+        }));
+
+        res.json(parsedOrders);
     } catch (error) {
         res.status(500).json({ error: 'Failed to fetch customer orders' });
     }
@@ -924,9 +1018,39 @@ router.get('/requests', async (req, res) => {
 router.post('/requests', async (req, res) => {
     try {
         let requestData = { ...req.body };
-        // Ensure items is a string (Prisma schema requirement)
         if (requestData.items && typeof requestData.items !== 'string') {
             requestData.items = JSON.stringify(requestData.items);
+        }
+
+        // Fix: Resolve Customer ID if it's an email/username (sent by cart.tsx)
+        if (requestData.customerId && typeof requestData.customerId === 'string') {
+            // Check if it's NOT a UUID (simple length check or regex, UUID is 36 chars)
+            if (requestData.customerId.length !== 36) {
+                // Try to find customer by email
+                const customer = await prisma.customer.findUnique({
+                    where: { email: requestData.customerId }
+                });
+                if (customer) {
+                    requestData.customerId = customer.id;
+                    requestData.customerName = customer.name; // Update name as well for better display
+                } else {
+                    // Start of auto-link/create logic if needed, but for now just clear invalid ID
+                    // so it doesn't break things, or leave it if we want to store the email for later manual link
+                    // Better to leave it as null if we can't resolve it to a UUID, 
+                    // BUT Request.customerId is String?, so we can store the email if we want.
+                    // However, we want Order to have the FK.
+                    // Let's try to create if missing?
+                    try {
+                        const newC = await getOrCreateUser({
+                            email: requestData.customerId,
+                            name: requestData.customerName || 'Guest'
+                        });
+                        if (newC) {
+                            requestData.customerId = newC.id;
+                        }
+                    } catch (e) { console.log('Auto-create failed', e) }
+                }
+            }
         }
 
         const request = await prisma.request.create({ data: requestData });
@@ -979,8 +1103,21 @@ router.patch('/requests/:id/acknowledge', async (req, res) => {
             // Usually we append. If we merge quantities, we lose distinct item notes (if any).
             // Let's standardise: if same ID and Price, merge quantity.
             requestItems.forEach((newItem: any) => {
-                const existingIdx = existingItems.findIndex((i: any) => i.id === newItem.id && i.price === newItem.price);
-                if (existingIdx !== -1) {
+                // Ensure uniqueId exists for persistence
+                if (!newItem.uniqueId) {
+                    newItem.uniqueId = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).substring(2) + Date.now().toString(36);
+                }
+
+                // Attach User Name to Item if Request has it
+                if (request.customerName && (!newItem.addedBy || newItem.addedBy === 'Misafir')) {
+                    newItem.addedBy = request.customerName;
+                }
+
+                const existingIdx = existingItems.findIndex((i: any) => i.id === newItem.id && i.price === newItem.price && i.addedBy === newItem.addedBy && !newItem.uniqueId);
+                // Note: if multiple with same ID/Price and NO uniqueId, we merge. 
+                // But generally we should preserve distinct items now.
+                // If it HAS a uniqueId (from POS), don't merge.
+                if (existingIdx !== -1 && !newItem.uniqueId) {
                     existingItems[existingIdx].quantity += newItem.quantity;
                 } else {
                     existingItems.push(newItem);
@@ -998,14 +1135,33 @@ router.patch('/requests/:id/acknowledge', async (req, res) => {
             });
         } else {
             // Create new Order
+
+            // Attach User Name & UniqueID to Items Loop
+            requestItems = requestItems.map((item: any) => ({
+                ...item,
+                uniqueId: item.uniqueId || (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).substring(2) + Date.now().toString(36)),
+                addedBy: request.customerName
+            }));
+
             const total = requestItems.reduce((sum: number, i: any) => sum + (i.price * i.quantity), 0);
+
+            // Validate Customer ID to prevent FK 500 errors
+            let validCustomerId = request.customerId;
+            if (validCustomerId) {
+                const customerExists = await prisma.customer.findUnique({ where: { id: validCustomerId } });
+                if (!customerExists) {
+                    // console.warn(`Invalid Customer ID ${validCustomerId} in request ${requestId}, ignoring.`);
+                    validCustomerId = null;
+                }
+            }
+
             updatedOrder = await prisma.order.create({
                 data: {
                     tableNumber: request.tableNumber,
-                    items: request.items, // Use original JSON key
+                    items: JSON.stringify(requestItems), // Use modified items
                     total: total,
                     status: 'hazırlanıyor', // Preparing
-                    customerId: request.customerId,
+                    customerId: validCustomerId,
                     customerName: request.customerName,
                     sessionId: request.sessionId
                 }

@@ -18,24 +18,15 @@ interface ProductModalProps {
 }
 
 export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
-    const { addToCart, items, updateQuantity } = useCart();
+    const { addToCart } = useCart();
     const [quantity, setQuantity] = React.useState(1);
 
-    // Check if item is already in cart
-    const existingItem = product ? items.find(item => item.id === product.id) : undefined;
-    const isUpdate = !!existingItem;
-    const currentCartQty = existingItem?.quantity || 0;
-
-    // Sync quantity when modal opens
+    // Reset quantity when modal opens
     React.useEffect(() => {
         if (isOpen && product) {
-            if (existingItem) {
-                setQuantity(existingItem.quantity);
-            } else {
-                setQuantity(1);
-            }
+            setQuantity(1);
         }
-    }, [isOpen, product, existingItem?.quantity]);
+    }, [isOpen, product]);
 
     const increaseQuantity = () => {
         if (product?.availableStock !== undefined && quantity + 1 > product.availableStock) {
@@ -50,13 +41,8 @@ export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
     if (!isOpen || !product) return null;
 
     const handleAction = () => {
-        if (isUpdate) {
-            // Update existing quantity
-            updateQuantity(product.id, quantity);
-        } else {
-            // Add new item with specific quantity
-            addToCart(product, quantity);
-        }
+        // Always add as new item
+        addToCart(product, quantity);
         onClose();
     };
 
@@ -123,7 +109,7 @@ export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
                             onClick={handleAction}
                             className="w-full bg-brand-primary hover:bg-brand-primary/90 text-white px-6 py-3.5 rounded-xl font-medium shadow-lg hover:shadow-brand-primary/25 transition-all active:scale-95 flex items-center justify-center gap-2"
                         >
-                            <span>{isUpdate ? 'Siparişi Güncelle' : 'Siparişe Ekle'}</span>
+                            <span>Siparişe Ekle</span>
                             <span className="bg-white/20 px-2 py-0.5 rounded text-sm">₺{(product.price * quantity).toFixed(2)}</span>
                         </button>
                     </div>

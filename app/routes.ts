@@ -24,5 +24,6 @@ export default [
         route("admin/analytics", "routes/admin/analytics.tsx"),
         route("admin/settings", "routes/admin/settings.tsx"),
         route("admin/backup", "routes/admin/backup.tsx"),
+        route("admin/qr", "routes/admin/qr.tsx"),
     ]),
 ] satisfies RouteConfig;

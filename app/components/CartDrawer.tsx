@@ -42,12 +42,13 @@ export function CartDrawer() {
 
             const payload = {
                 tableNumber: tableId,
-                items: items.map(item => ({
-                    id: item.id,
+                items: JSON.stringify(items.map(item => ({
+                    headerId: item.id, // Store ProductID
+                    id: item.uniqueId, // Use UniqueID as key
                     name: item.name,
                     price: item.price,
                     quantity: item.quantity
-                })),
+                }))),
                 total: finalTotal,
                 discountAmount: 0,
                 status: 'pending',
@@ -122,7 +123,7 @@ export function CartDrawer() {
                             </div>
                         ) : (
                             items.map((item) => (
-                                <div key={item.id} className="flex gap-4 p-3 bg-white rounded-xl border border-brand-secondary shadow-sm">
+                                <div key={item.uniqueId} className="flex gap-4 p-3 bg-white rounded-xl border border-brand-secondary shadow-sm">
                                     <div className="w-20 h-20 bg-brand-cream rounded-lg overflow-hidden shrink-0">
                                         <img src={item.image} alt={item.name} className="w-full h-full object-cover" />
                                     </div>
@@ -134,21 +135,21 @@ export function CartDrawer() {
                                         <div className="flex items-center justify-between mt-2">
                                             <div className="flex items-center bg-brand-secondary rounded-lg">
                                                 <button
-                                                    onClick={() => updateQuantity(item.id, item.quantity - 1)}
+                                                    onClick={() => updateQuantity(item.uniqueId, item.quantity - 1)}
                                                     className="w-7 h-7 flex items-center justify-center rounded-l-lg hover:bg-black/5 active:bg-black/10 transition-colors"
                                                 >
                                                     <HiOutlineMinus className="w-4 h-4" />
                                                 </button>
                                                 <span className="w-8 text-center text-sm font-medium">{item.quantity}</span>
                                                 <button
-                                                    onClick={() => updateQuantity(item.id, item.quantity + 1)}
+                                                    onClick={() => updateQuantity(item.uniqueId, item.quantity + 1)}
                                                     className="w-7 h-7 flex items-center justify-center rounded-r-lg hover:bg-black/5 active:bg-black/10 transition-colors"
                                                 >
                                                     <HiOutlinePlus className="w-4 h-4" />
                                                 </button>
                                             </div>
                                             <button
-                                                onClick={() => removeFromCart(item.id)}
+                                                onClick={() => removeFromCart(item.uniqueId)}
                                                 className="text-gray-400 hover:text-red-500 p-1"
                                             >
                                                 <HiOutlineTrash className="w-4 h-4" />
@@ -170,7 +171,7 @@ export function CartDrawer() {
                                         <div className="aspect-square rounded-lg bg-gray-100 overflow-hidden relative group">
                                             <img src={product.image} alt={product.name} className="w-full h-full object-cover" />
                                             <button
-                                                onClick={() => addToCart(product)}
+                                                onClick={() => addToCart({ ...product, id: product.id.toString() })}
                                                 className="absolute bottom-1 right-1 w-7 h-7 bg-white rounded-full text-brand-primary shadow-md flex items-center justify-center hover:bg-brand-primary hover:text-white transition-colors"
                                             >
                                                 <HiOutlinePlus className="w-4 h-4" />

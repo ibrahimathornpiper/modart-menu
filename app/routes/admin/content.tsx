@@ -1169,25 +1169,11 @@ export default function ContentPage() {
                                         return matchesSearch && matchesCategory && matchesDate && matchesStatus && matchesCondition;
                                     });
 
-                                    // Sort Logic: Future workshops first (Soonest -> Latest), then Past workshops (Latest -> Oldest)
+                                    // Sort Logic: Date Descending (Newest first)
                                     const sortedWorkshops = [...filteredWorkshops].sort((a, b) => {
                                         const aTime = a.date instanceof Date ? a.date.getTime() : new Date(a.date).getTime();
                                         const bTime = b.date instanceof Date ? b.date.getTime() : new Date(b.date).getTime();
-                                        const todayTime = today.getTime();
-
-                                        const aIsFuture = aTime >= todayTime;
-                                        const bIsFuture = bTime >= todayTime;
-
-                                        // 1. Future vs Past
-                                        if (aIsFuture && !bIsFuture) return -1;
-                                        if (!aIsFuture && bIsFuture) return 1;
-
-                                        // 2. Same category
-                                        if (aIsFuture && bIsFuture) {
-                                            return aTime - bTime; // Future: Ascending (soonest first)
-                                        } else {
-                                            return bTime - aTime; // Past: Descending (latest past first)
-                                        }
+                                        return bTime - aTime;
                                     });
 
                                     if (sortedWorkshops.length === 0) {
@@ -1206,7 +1192,15 @@ export default function ContentPage() {
                                         const isToday = workshopDate.toDateString() === today.toDateString();
 
                                         return (
-                                            <tr key={workshop.id} className={`hover:bg-gray-50/50 transition-colors group ${isPast ? 'opacity-60' : ''}`}>
+                                            <tr
+                                                key={workshop.id}
+                                                className={`hover:bg-gray-50/50 transition-colors group cursor-pointer ${isPast ? 'opacity-60' : ''}`}
+                                                onClick={() => {
+                                                    setEditingWorkshop(workshop);
+                                                    setActiveWorkshopTab('users');
+                                                    setIsWorkshopModalOpen(true);
+                                                }}
+                                            >
                                                 <td className="px-6 py-4">
                                                     <div className="flex items-center gap-4">
                                                         <img
@@ -1425,7 +1419,7 @@ export default function ContentPage() {
                                             accept="image/*"
                                             onChange={(e) => handleImageUpload(e, 'image')}
                                         />
-                                        {newItem.image && newItem.image.startsWith('/uploads') ? (
+                                        {newItem.image && newItem.image.length > 0 ? (
                                             <img src={newItem.image} alt="Preview" className="absolute inset-0 w-full h-full object-cover opacity-50 group-hover:opacity-40 transition-opacity" />
                                         ) : null}
                                         <div className="w-12 h-12 bg-gray-100 rounded-full flex items-center justify-center mb-3 text-gray-400 group-hover:scale-110 transition-transform z-10">
@@ -1618,7 +1612,7 @@ export default function ContentPage() {
                                             accept="image/*"
                                             onChange={(e) => handleImageUpload(e, 'image')}
                                         />
-                                        {editingItem.image && editingItem.image.startsWith('/uploads') ? (
+                                        {editingItem.image && editingItem.image.length > 0 ? (
                                             <img src={editingItem.image} alt="Preview" className="absolute inset-0 w-full h-full object-cover opacity-50 group-hover:opacity-40 transition-opacity" />
                                         ) : null}
                                         <div className="w-12 h-12 bg-gray-100 rounded-full flex items-center justify-center mb-3 text-gray-400 group-hover:scale-110 transition-transform z-10">
@@ -1777,7 +1771,7 @@ export default function ContentPage() {
                                             </select>
                                         </div>
 
-                                        {(newWorkshop.type === 'monthly' || newWorkshop.type?.startsWith('monthly') || newWorkshop.type === 'workshop') && !editingWorkshop && (
+                                        {(newWorkshop.type !== 'monthly' && !newWorkshop.type?.startsWith('monthly')) && newWorkshop.type !== 'special' && !editingWorkshop && (
                                             <div>
                                                 <label className="block text-sm font-medium text-gray-700 mb-1">TEKRAR SIKLIĞI</label>
                                                 <select

@@ -45,7 +45,7 @@ export default function Cart() {
                 status: 'pending',
                 sessionId: sessionId,
                 customerId: user?.username,
-                customerName: user?.username || `Misafir`
+                customerName: user?.name || user?.username || `Misafir`
             };
             console.log('Sending order payload:', payload);
 

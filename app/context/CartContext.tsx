@@ -3,7 +3,8 @@ import React, { createContext, useContext, useState, type ReactNode } from 'reac
 import { useToast } from './ToastContext';
 
 export interface CartItem {
-    id: string;
+    id: string; // Product ID
+    uniqueId: string; // Unique instance ID
     name: string;
     price: number;
     image: string;
@@ -12,9 +13,9 @@ export interface CartItem {
 
 interface CartContextType {
     items: CartItem[];
-    addToCart: (item: Omit<CartItem, 'quantity'>, quantity?: number) => void;
-    removeFromCart: (id: string) => void;
-    updateQuantity: (id: string, quantity: number) => void;
+    addToCart: (item: Omit<CartItem, 'quantity' | 'uniqueId'>, quantity?: number) => void;
+    removeFromCart: (uniqueId: string) => void;
+    updateQuantity: (uniqueId: string, quantity: number) => void;
     clearCart: () => void;
     cartCount: number;
     cartTotal: number;
@@ -33,33 +34,28 @@ export function CartProvider({ children }: { children: ReactNode }) {
     const openCart = () => setIsCartOpen(true);
     const closeCart = () => setIsCartOpen(false);
 
-    const addToCart = (product: Omit<CartItem, 'quantity'>, quantity: number = 1) => {
-        setItems(currentItems => {
-            const existingItem = currentItems.find(item => item.id === product.id);
-            if (existingItem) {
-                return currentItems.map(item =>
-                    item.id === product.id
-                        ? { ...item, quantity: item.quantity + quantity }
-                        : item
-                );
-            }
-            return [...currentItems, { ...product, quantity }];
-        });
+    const addToCart = (product: Omit<CartItem, 'quantity' | 'uniqueId'>, quantity: number = 1) => {
+        const newItem = {
+            ...product,
+            quantity,
+            uniqueId: `${product.id}-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`
+        };
+        setItems(currentItems => [...currentItems, newItem]);
         showToast(`${product.name} siparişe eklendi`, 'success');
     };
 
-    const removeFromCart = (id: string) => {
-        setItems(currentItems => currentItems.filter(item => item.id !== id));
+    const removeFromCart = (uniqueId: string) => {
+        setItems(currentItems => currentItems.filter(item => item.uniqueId !== uniqueId));
     };
 
-    const updateQuantity = (id: string, quantity: number) => {
+    const updateQuantity = (uniqueId: string, quantity: number) => {
         if (quantity < 1) {
-            removeFromCart(id);
+            removeFromCart(uniqueId);
             return;
         }
         setItems(currentItems =>
             currentItems.map(item =>
-                item.id === id ? { ...item, quantity } : item
+                item.uniqueId === uniqueId ? { ...item, quantity } : item
             )
         );
     };
