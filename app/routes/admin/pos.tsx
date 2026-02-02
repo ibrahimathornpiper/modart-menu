@@ -69,9 +69,14 @@ export default function POSPage() {
     const [selectedTableId, setSelectedTableId] = useState<number | null>(null);
     const [showProductSelector, setShowProductSelector] = useState(false);
     const [loading, setLoading] = useState(true);
-    const [selectedItemIds, setSelectedItemIds] = useState<Set<string>>(new Set()); // For checkbox selection
-    const [paymentQuantities, setPaymentQuantities] = useState<{ [itemId: string]: number }>({}); // Track quantity to pay per item
-    const [payingSelected, setPayingSelected] = useState(false); // Loading state for pay selected
+
+
+    const [showPaymentMethodModal, setShowPaymentMethodModal] = useState(false);
+    const [pendingPaymentContext, setPendingPaymentContext] = useState<{
+        type: 'selected' | 'all';
+        tableId: number;
+    } | null>(null);
+
     const [payingAll, setPayingAll] = useState(false); // Loading state for pay all
     const [isReportModalOpen, setIsReportModalOpen] = useState(false); // Report modal state
     const [dailyStats, setDailyStats] = useState({
@@ -81,21 +86,11 @@ export default function POSPage() {
         paymentMethods: { cash: 0, credit: 0, debit: 0 }
     });
 
-    const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<'Nakit' | 'Banka Kartı'>('Nakit');
+
 
     // Takeaway State
-    const [isTakeawaySelected, setIsTakeawaySelected] = useState(false);
-    const [showTakeawayDetailPopup, setShowTakeawayDetailPopup] = useState(false);
-    const [takeawayOrders, setTakeawayOrders] = useState<Order[]>([]);
     const [allDailyOrders, setAllDailyOrders] = useState<Order[]>([]); // All orders for Z-Report
-    const [dailyTakeawayTotal, setDailyTakeawayTotal] = useState(0);
-    const [showTakeawayProductSelector, setShowTakeawayProductSelector] = useState(false);
-    const [activeTakeawayItems, setActiveTakeawayItems] = useState<OrderItem[]>([]);
-    const [selectedTakeawayItemIds, setSelectedTakeawayItemIds] = useState<Set<string>>(new Set());
-    const [selectedPendingOrderIds, setSelectedPendingOrderIds] = useState<Set<number>>(new Set());
-    const [selectedPreparedOrderIds, setSelectedPreparedOrderIds] = useState<Set<number>>(new Set());
-    const [manualPaymentQty, setManualPaymentQty] = useState<string>(''); // Default empty = full pay
-    const [activeTakeawayOrderId, setActiveTakeawayOrderId] = useState<number | null>(null);
+
 
     // Polling interval ref to clear on unmount
     const pollingRef = useRef<NodeJS.Timeout | null>(null);
@@ -189,13 +184,13 @@ export default function POSPage() {
                 // Generate Workshop Tables (101-110)
                 const workshopTablesSource = Array.from({ length: 10 }, (_, i) => i + 101);
 
-                const allTableIds = [...restaurantTablesSource, ...workshopTablesSource];
+                const allTableIds = [...restaurantTablesSource, ...workshopTablesSource, 1000];
 
                 const localTables: LocalTable[] = allTableIds.map(tableNum => {
                     const apiTable = tablesData ? tablesData.find(t => t.number === tableNum) : undefined;
 
                     // Find active order for this table
-                    const tableOrder = activeOrders.find(o => o.tableNumber === tableNum);
+                    const tableOrder = activeOrders.find(o => o.tableNumber === tableNum || (tableNum === 1000 && Number(o.tableNumber) === 0));
 
                     // Find pending requests for this table
                     const tableRequests = pendingRequests.filter(r => r.tableNumber === tableNum);
@@ -248,22 +243,6 @@ export default function POSPage() {
                 setTables(localTables);
                 addLog(`Tables set: ${localTables.length}`);
 
-                const todaysTakeawayOrders = ordersData.filter(o => {
-                    const date = new Date(o.createdAt);
-                    const isToday = date.toDateString() === new Date().toDateString();
-                    const isTakeaway = !o.tableNumber || Number(o.tableNumber) === 0;
-                    const isPendingOrPrepared = o.status === 'bekleyen' || o.status === 'hazırlanıyor' || o.deliveryStatus === 'pending' || o.deliveryStatus === 'preparing';
-
-                    // Show it if it's a takeaway AND either (it's today) OR (it's still pending/preparing)
-                    return isTakeaway && (isToday || isPendingOrPrepared);
-                });
-                setTakeawayOrders(todaysTakeawayOrders);
-                addLog(`Takeaway set: ${todaysTakeawayOrders.length}`);
-
-                // ONLY completed takeaway orders count towards the daily total $
-                const completedTakeawayOrders = todaysTakeawayOrders.filter(o => o.status === 'tamamlandı' || o.deliveryStatus === 'completed');
-                setDailyTakeawayTotal(completedTakeawayOrders.reduce((sum, o) => sum + (o.total || 0), 0));
-
                 // Store ALL today's orders for Z-Report (including closed/completed ones)
                 const todaysOrders = ordersData.filter(o => {
                     const date = new Date(o.createdAt);
@@ -309,7 +288,7 @@ export default function POSPage() {
             // --- Update Tables ---
             setTables(prevTables => prevTables.map(table => {
                 const tableNum = table.id;
-                const tableOrder = activeOrders.find(o => o.tableNumber === tableNum);
+                const tableOrder = activeOrders.find(o => o.tableNumber === tableNum || (tableNum === 1000 && Number(o.tableNumber) === 0));
                 const tableRequests = pendingRequests.filter(r => r.tableNumber === tableNum);
 
                 let items = table.items;
@@ -353,32 +332,7 @@ export default function POSPage() {
                 };
             }));
 
-            // --- Update Takeaway ---
-            const todaysTakeawayOrders = ordersData.filter(o => {
-                const date = new Date(o.createdAt);
-                const isToday = date.toDateString() === new Date().toDateString();
-                const isTakeaway = !o.tableNumber || Number(o.tableNumber) === 0;
-                const isPendingOrPrepared = o.status === 'bekleyen' || o.status === 'hazırlanıyor' || o.deliveryStatus === 'pending' || o.deliveryStatus === 'preparing';
 
-                return isTakeaway && (isToday || isPendingOrPrepared);
-            });
-
-            // Prevent overwriting active draft if it's being edited locally
-            setTakeawayOrders(todaysTakeawayOrders);
-            const completedTakeawayOrders = todaysTakeawayOrders.filter(o => o.status === 'tamamlandı' || o.deliveryStatus === 'completed');
-            setDailyTakeawayTotal(completedTakeawayOrders.reduce((sum, o) => sum + (o.total || 0), 0));
-
-            // Sync active takeaway items if backend changed
-            if (activeTakeawayOrderId) {
-                const currentActive = todaysTakeawayOrders.find(o => o.id === activeTakeawayOrderId);
-                if (currentActive) {
-                    try {
-                        const backendItems = JSON.parse(currentActive.items);
-                        // Only sync if we aren't "dirty" or just use backend as source of truth for simplicity
-                        // For now, let's just let the user's local edits win until they sync or we reload.
-                    } catch (e) { }
-                }
-            }
 
         } catch (error) {
             console.error('Polling error:', error);
@@ -455,80 +409,7 @@ export default function POSPage() {
     };
 
     // Toggle item checkbox selection
-    const toggleItemSelection = (uniqueId: string, defaultQty: number = 0) => {
-        setSelectedItemIds(prev => {
-            const newSet = new Set(prev);
-            if (newSet.has(uniqueId)) {
-                newSet.delete(uniqueId);
-            } else {
-                newSet.add(uniqueId);
-                // Initialize default full quantity for payment
-                if (!paymentQuantities[uniqueId]) {
-                    setPaymentQty(uniqueId, defaultQty);
-                }
-            }
-            return newSet;
-        });
-    };
 
-    // Select/Deselect all items
-    const toggleSelectAll = () => {
-        if (!selectedTable) return;
-        // Check filtering logic? Assuming all items in table.items are visible
-        if (selectedItemIds.size === selectedTable.items.length) {
-            setSelectedItemIds(new Set());
-            setPaymentQuantities({});
-        } else {
-            const allIds = new Set<string>();
-            selectedTable.items.forEach(i => {
-                if (i.uniqueId) {
-                    allIds.add(i.uniqueId);
-                    if (!paymentQuantities[i.uniqueId]) {
-                        setPaymentQty(i.uniqueId, getRemainingQty(i, selectedTable.paidItems));
-                    }
-                }
-            });
-            setSelectedItemIds(allIds);
-        }
-    };
-
-    // --- Payment Logic with Method Prompt ---
-    const [showPaymentMethodModal, setShowPaymentMethodModal] = useState(false);
-    const [pendingPaymentContext, setPendingPaymentContext] = useState<{
-        type: 'selected' | 'all';
-        tableId: number;
-    } | null>(null);
-
-    const initiatePaySelectedItems = () => {
-        if (!selectedTable || !selectedTable.activeOrderId) return;
-
-        // Validation check before opening modal
-        const manualQty = parseInt(manualPaymentQty);
-        const paymentData = selectedTable.items
-            .filter(item => item.uniqueId && selectedItemIds.has(item.uniqueId))
-            .map(item => {
-                const uid = item.uniqueId!;
-                let qty = item.quantity;
-                if (!isNaN(manualQty) && manualQty > 0) {
-                    qty = manualQty;
-                } else if (paymentQuantities[uid] !== undefined) {
-                    qty = paymentQuantities[uid];
-                }
-                return {
-                    id: item.id,
-                    quantity: Math.min(qty, item.quantity),
-                    uniqueId: uid
-                };
-            });
-
-        if (paymentData.length === 0) {
-            alert('Lütfen ödenecek ürünleri seçin.');
-            return;
-        }
-
-        setPendingPaymentContext({ type: 'selected', tableId: selectedTable.id });
-        setShowPaymentMethodModal(true);
-    };
 
     const initiatePayAllItems = () => {
         if (!selectedTable) return;
@@ -542,55 +423,20 @@ export default function POSPage() {
 
         setShowPaymentMethodModal(false);
 
-        if (pendingPaymentContext.type === 'selected') {
-            const manualQty = parseInt(manualPaymentQty);
-            const paymentData = table.items
-                .filter(item => item.uniqueId && selectedItemIds.has(item.uniqueId))
-                .map(item => {
-                    const uid = item.uniqueId!;
-                    let qty = item.quantity;
-                    if (!isNaN(manualQty) && manualQty > 0) {
-                        qty = manualQty;
-                    } else if (paymentQuantities[uid] !== undefined) {
-                        qty = paymentQuantities[uid];
-                    }
-                    return {
-                        id: item.id,
-                        quantity: Math.min(qty, item.quantity),
-                        uniqueId: uid
-                    };
-                });
-
-            setPayingSelected(true);
-            try {
-                // Use the selected method
-                await ordersAPI.paySelected(table.activeOrderId!, paymentData, method);
-                setPayingSelected(false);
-                setPaymentQuantities({});
-                setSelectedItemIds(new Set());
-                setManualPaymentQty('');
-                alert('Ödeme alındı');
-                await loadData();
-            } catch (error) {
-                setPayingSelected(false);
-                alert('Ödeme başarısız: ' + (error as Error).message);
+        // Pay All logic only
+        setPayingAll(true);
+        try {
+            if (table.activeOrderId) {
+                await ordersAPI.payAll(table.activeOrderId, method);
             }
-        } else {
-            // Pay All
-            setPayingAll(true);
-            try {
-                if (table.activeOrderId) {
-                    await ordersAPI.payAll(table.activeOrderId, method);
-                }
-                setTableToClose(table.id);
-                setCloseTableModalMode('payment_success');
-                setShowCloseTableModal(true);
-                await loadData();
-            } catch (error) {
-                alert('Toplu ödeme işlemi başarısız: ' + (error as Error).message);
-            } finally {
-                setPayingAll(false);
-            }
+            setTableToClose(table.id);
+            setCloseTableModalMode('payment_success');
+            setShowCloseTableModal(true);
+            await loadData();
+        } catch (error) {
+            alert('Toplu ödeme işlemi başarısız: ' + (error as Error).message);
+        } finally {
+            setPayingAll(false);
         }
         setPendingPaymentContext(null);
     };
@@ -704,202 +550,6 @@ export default function POSPage() {
         return `${diff} dk`;
     };
 
-    // --- Takeaway Item Management ---
-    const addItemToTakeaway = async (product: Product) => {
-        const newItem: OrderItem = {
-            id: product.id,
-            name: product.name,
-            price: product.price,
-            quantity: 1,
-            category: product.category
-        };
-
-        let newItems = [...activeTakeawayItems];
-        const existingIdx = newItems.findIndex(i => i.id === product.id);
-        if (existingIdx !== -1) {
-            newItems[existingIdx] = { ...newItems[existingIdx], quantity: newItems[existingIdx].quantity + 1 };
-        } else {
-            newItems.push(newItem);
-        }
-
-        setActiveTakeawayItems(newItems);
-        setShowTakeawayProductSelector(false);
-
-        // Sync to backend
-        await syncTakeawayToBackend(newItems);
-    };
-
-    const updateTakeawayOrderQuantity = async (orderId: number, itemId: string, delta: number) => {
-        try {
-            const order = takeawayOrders.find(o => o.id === orderId);
-            if (!order) return;
-
-            const items = JSON.parse(order.items || '[]') as OrderItem[];
-            const newItems = items.map(item => {
-                if (item.id === itemId) {
-                    return { ...item, quantity: Math.max(0, item.quantity + delta) };
-                }
-                return item;
-            }).filter(item => item.quantity > 0);
-
-            await ordersAPI.update(orderId, {
-                items: JSON.stringify(newItems),
-                total: calculateTotal(newItems)
-            });
-
-            if (activeTakeawayOrderId === orderId) {
-                setActiveTakeawayItems(newItems);
-            }
-
-            await loadData();
-        } catch (error) {
-            console.error('Failed to update takeaway quantity:', error);
-        }
-    };
-
-    const syncTakeawayToBackend = async (newItems: OrderItem[]) => {
-        try {
-            if (activeTakeawayOrderId) {
-                // Update existing order
-                await ordersAPI.update(activeTakeawayOrderId, {
-                    items: JSON.stringify(newItems),
-                    total: calculateTotal(newItems)
-                });
-            } else if (newItems.length > 0) {
-                // Create new takeaway order (tableNumber = 0 for takeaway)
-                const newOrder = await ordersAPI.create({
-                    tableNumber: 0,
-                    items: JSON.stringify(newItems),
-                    total: calculateTotal(newItems),
-                    status: 'bekleyen',
-                    deliveryStatus: 'pending'
-                });
-                setActiveTakeawayOrderId(newOrder.id);
-            }
-            // Refresh takeaway orders
-            await loadData();
-        } catch (error) {
-            console.error('Failed to sync takeaway items:', error);
-            alert('Takeaway senkronizasyonu başarısız: ' + (error as Error).message);
-        }
-    };
-
-    const toggleTakeawayIkram = async (orderId: number, itemId: string) => {
-        try {
-            const order = takeawayOrders.find(o => o.id === orderId);
-            if (!order) return;
-
-            const items = JSON.parse(order.items || '[]') as OrderItem[];
-            const newItems = items.map(item => {
-                if (item.id === itemId) {
-                    return { ...item, isIkram: !item.isIkram };
-                }
-                return item;
-            });
-
-            await ordersAPI.update(orderId, {
-                items: JSON.stringify(newItems),
-                total: calculateTotal(newItems)
-            });
-
-            // If this is the active draft, update local state too
-            if (activeTakeawayOrderId === orderId) {
-                setActiveTakeawayItems(newItems);
-            }
-
-            await loadData();
-        } catch (error) {
-            console.error('Failed to toggle ikram:', error);
-        }
-    };
-
-    const togglePendingOrderSelection = (orderId: number) => {
-        const newSelected = new Set(selectedPendingOrderIds);
-        if (newSelected.has(orderId)) {
-            newSelected.delete(orderId);
-        } else {
-            newSelected.add(orderId);
-        }
-        setSelectedPendingOrderIds(newSelected);
-    };
-
-    const prepareTakeawayOrder = async () => {
-        if (selectedPendingOrderIds.size === 0) return;
-
-        try {
-            for (const orderId of Array.from(selectedPendingOrderIds)) {
-                await ordersAPI.update(orderId, {
-                    status: 'hazırlanıyor',
-                    deliveryStatus: 'preparing'
-                });
-
-                // If the active draft is moved, reset it
-                if (orderId === activeTakeawayOrderId) {
-                    setActiveTakeawayItems([]);
-                    setActiveTakeawayOrderId(null);
-                }
-            }
-            setSelectedPendingOrderIds(new Set());
-            await loadData();
-        } catch (error) {
-            alert('Siparişler hazırlanamadı: ' + (error as Error).message);
-        }
-    };
-
-    const cancelSelectedOrders = async () => {
-        if (selectedPendingOrderIds.size === 0) {
-            alert('Lütfen iptal edilecek siparişleri seçin.');
-            return;
-        }
-
-        if (!confirm('Seçilen siparişleri iptal etmek istediğinize emin misiniz? Bu işlem geri alınamaz.')) return;
-
-        try {
-            for (const orderId of Array.from(selectedPendingOrderIds)) {
-                await ordersAPI.delete(orderId);
-                // If it was the active draft, reset it
-                if (orderId === activeTakeawayOrderId) {
-                    setActiveTakeawayItems([]);
-                    setActiveTakeawayOrderId(null);
-                }
-            }
-            setSelectedPendingOrderIds(new Set());
-            alert('Siparişler iptal edildi.');
-            await loadData();
-        } catch (error) {
-            alert('Siparişler iptal edilemedi: ' + (error as Error).message);
-        }
-    };
-
-    const togglePreparedOrderSelection = (orderId: number) => {
-        const newSelected = new Set(selectedPreparedOrderIds);
-        if (newSelected.has(orderId)) {
-            newSelected.delete(orderId);
-        } else {
-            newSelected.add(orderId);
-        }
-        setSelectedPreparedOrderIds(newSelected);
-    };
-
-    const completePreparedOrders = async () => {
-        if (selectedPreparedOrderIds.size === 0) return;
-
-        try {
-            for (const orderId of Array.from(selectedPreparedOrderIds)) {
-                await ordersAPI.payAll(orderId, selectedPaymentMethod);
-            }
-            setSelectedPreparedOrderIds(new Set());
-            await loadData();
-        } catch (error) {
-            alert('Siparişler tamamlanamadı: ' + (error as Error).message);
-        }
-    };
-
-    const startNewTakeawayOrder = () => {
-        setActiveTakeawayItems([]);
-        setActiveTakeawayOrderId(null);
-    };
-
     // --- Stats ---
     const activeTables = tables.filter(t => t.status === 'occupied').length;
     // FIXED: Use actual collected revenue from dailyStats instead of open table totals
@@ -980,50 +630,135 @@ export default function POSPage() {
                 </h3>
                 {/* Restaurant Tables Area */}
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4 pb-8">
-                    {/* Takeaway Card - First in Grid */}
-                    <div
-                        onClick={() => setIsTakeawaySelected(true)}
-                        className={`
-                            relative p-4 rounded-xl border-2 transition-all hover:shadow-md select-none aspect-square flex flex-col justify-between group cursor-pointer
-                            ${takeawayOrders.length > 0
-                                ? 'bg-gradient-to-br from-orange-50 to-amber-50 border-orange-400 shadow-lg'
-                                : 'bg-gradient-to-br from-gray-50 to-gray-100 border-dashed border-gray-300 hover:border-orange-300 hover:bg-orange-50/50'
-                            }
-                        `}
-                    >
-                        <div className="flex justify-between items-start">
-                            <span className={`
-                                w-10 h-10 flex items-center justify-center rounded-xl font-bold text-lg
-                                ${takeawayOrders.length > 0
-                                    ? 'bg-gradient-to-br from-orange-500 to-amber-500 text-white shadow-lg'
-                                    : 'bg-gray-200 text-gray-500'}`}>
-                                <HiOutlineShoppingBag className="w-6 h-6" />
-                            </span>
-                            {takeawayOrders.length > 0 && (
-                                <span className="bg-orange-500 text-white text-xs font-bold px-2 py-1 rounded-full">
-                                    {takeawayOrders.length}
+                    {/* Takeaway (Table 1000) - First in Grid */}
+                    {tables.filter(t => t.id === 1000).map(table => (
+                        <div
+                            key={table.id}
+                            onClick={() => (table.status === 'occupied' || table.alert) ? setSelectedTableId(table.id) : handleTableClick(table.id)}
+                            className={`
+                                relative p-4 rounded-xl border-2 transition-all hover:shadow-md select-none aspect-square flex flex-col justify-between group cursor-pointer
+                                ${table.status === 'occupied'
+                                    ? table.alert
+                                        ? 'bg-amber-50 border-amber-400 shadow-[0_0_15px_rgba(251,191,36,0.3)] animate-pulse'
+                                        : 'bg-white border-brand-primary'
+                                    : 'bg-gray-50 border-dashed border-gray-300 hover:border-gray-400 hover:bg-gray-100'
+                                }
+                            `}
+                        >
+                            <div className="flex justify-between items-start">
+                                <span className={`
+                                    w-auto px-2 h-8 flex items-center justify-center rounded-lg font-bold text-sm
+                                    ${table.status === 'occupied'
+                                        ? 'bg-brand-primary text-white'
+                                        : 'bg-gray-200 text-gray-500'}`}>
+                                    TAKEAWAY
                                 </span>
+                                {table.status === 'occupied' && (
+                                    <span className="text-xs font-mono text-gray-500 bg-gray-100 px-1.5 py-0.5 rounded">
+                                        {getFormattedTime(table.startTime)}
+                                    </span>
+                                )}
+                            </div>
+
+                            {table.alert && (
+                                <div className="absolute top-2 right-2 animate-bounce">
+                                    <HiOutlineBell className="w-6 h-6 text-amber-600" />
+                                </div>
+                            )}
+
+                            {table.status === 'occupied' ? (
+                                <>
+                                    <div className="flex-1 overflow-hidden flex flex-col min-h-0 mb-8">
+                                        <div className="flex justify-between items-baseline mb-2 border-b border-gray-100 pb-2">
+                                            <span className="text-xs text-gray-500 font-bold uppercase">Toplam</span>
+                                            <span className="text-xl font-bold text-gray-900">
+                                                ₺{calculateTotal(table.items)}
+                                            </span>
+                                        </div>
+
+                                        {/* Order Items Table */}
+                                        <div className="flex-1 overflow-y-auto pr-1 scrollbar-thin scrollbar-thumb-gray-200 scrollbar-track-transparent">
+                                            {table.items.length > 0 ? (
+                                                <table className="w-full text-xs">
+                                                    <thead className="sticky top-0 bg-white z-10 text-gray-400 font-medium">
+                                                        <tr className="border-b border-gray-100">
+                                                            <th className="pb-2 text-left w-1/2">Ürün</th>
+                                                            <th className="pb-2 text-center">Adet</th>
+                                                            <th className="pb-2 text-right">Tutar</th>
+                                                        </tr>
+                                                    </thead>
+                                                    <tbody className="divide-y divide-gray-50 text-gray-600">
+                                                        {table.items.flatMap((item, originalIndex) =>
+                                                            Array.from({ length: item.quantity }).map((_, splitIndex) => ({
+                                                                ...item,
+                                                                renderKey: `${item.uniqueId}-${originalIndex}-${splitIndex}`,
+                                                                displayQuantity: 1
+                                                            }))
+                                                        )
+                                                            .sort((a, b) => {
+                                                                const aName = a.addedBy || 'Misafir';
+                                                                const bName = b.addedBy || 'Misafir';
+                                                                const aIsAnon = aName === 'Misafir';
+                                                                const bIsAnon = bName === 'Misafir';
+                                                                if (aIsAnon && !bIsAnon) return -1;
+                                                                if (!aIsAnon && bIsAnon) return 1;
+                                                                if (!aIsAnon && !bIsAnon) return aName.localeCompare(bName);
+                                                                return 0;
+                                                            })
+                                                            .map((item, idx) => (
+                                                                <tr key={item.renderKey || idx} className="group/item">
+                                                                    <td className="py-1.5 pr-2 truncate max-w-[80px]" title={item.name}>
+                                                                        {item.name}
+                                                                    </td>
+                                                                    <td className="py-1.5 text-center bg-gray-50/50 rounded text-xs">
+                                                                        {item.displayQuantity}
+                                                                        {item.addedBy && item.addedBy !== 'Misafir' && (
+                                                                            <div className="text-[10px] text-brand-primary font-bold leading-tight mt-0.5 truncate max-w-[50px] mx-auto">
+                                                                                {item.addedBy.split(' ')[0]}
+                                                                            </div>
+                                                                        )}
+                                                                    </td>
+                                                                    <td className="py-1.5 text-right font-medium text-gray-900">
+                                                                        ₺{item.price * item.displayQuantity}
+                                                                    </td>
+                                                                </tr>
+                                                            ))}
+                                                    </tbody>
+                                                </table>
+                                            ) : (
+                                                <div className="text-xs text-gray-400 italic text-center py-4">Sipariş yok</div>
+                                            )}
+                                        </div>
+                                    </div>
+
+                                    {/* Actions Overlay */}
+                                    <div className="absolute inset-x-0 bottom-0 p-2 bg-white/95 backdrop-blur-sm opacity-0 group-hover:opacity-100 transition-opacity flex flex-col gap-2 rounded-b-xl pb-3 pt-3 z-10 border-t border-gray-100">
+                                        <button
+                                            onClick={(e) => { e.stopPropagation(); setSelectedTableId(table.id); }}
+                                            className="w-full py-1.5 bg-brand-primary text-white text-xs font-bold rounded hover:bg-brand-primary/90 shadow-sm"
+                                        >
+                                            Detay Gör
+                                        </button>
+                                        <button
+                                            onClick={(e) => { e.stopPropagation(); closeTable(table.id); }}
+                                            className="w-full py-1.5 bg-red-100 text-red-700 text-xs font-bold rounded hover:bg-red-200"
+                                        >
+                                            Masa Kapat
+                                        </button>
+                                    </div>
+                                </>
+                            ) : (
+                                <div className="h-full flex items-center justify-center">
+                                    <button
+                                        onClick={(e) => { e.stopPropagation(); handleTableClick(table.id); }}
+                                        className="px-4 py-2 bg-gray-200 text-gray-600 cursor-pointer text-xs font-bold rounded-lg hover:bg-brand-primary hover:text-white transition-colors"
+                                    >
+                                        Masa Aç
+                                    </button>
+                                </div>
                             )}
                         </div>
-
-                        <div className="flex-1 flex flex-col justify-center items-center text-center mt-2">
-                            <span className="text-sm font-bold text-gray-800 uppercase tracking-wide">Takeaway</span>
-                            <div className="mt-2">
-                                <span className="text-xs text-gray-500 block">Günlük Toplam</span>
-                                <span className="text-xl font-bold text-orange-600">₺{dailyTakeawayTotal.toFixed(2)}</span>
-                            </div>
-                        </div>
-
-                        {/* Hover Button */}
-                        <div className="absolute inset-x-0 bottom-0 p-2 bg-white/95 backdrop-blur-sm opacity-0 group-hover:opacity-100 transition-opacity flex flex-col gap-2 rounded-b-xl pb-3 pt-3 z-10 border-t border-gray-100">
-                            <button
-                                onClick={(e) => { e.stopPropagation(); setIsTakeawaySelected(true); }}
-                                className="w-full py-1.5 bg-orange-500 text-white text-xs font-bold rounded hover:bg-orange-600 shadow-sm"
-                            >
-                                Detay Gör
-                            </button>
-                        </div>
-                    </div>
+                    ))}
 
                     {/* Restaurant Tables (1-99) */}
                     {tables.filter(t => t.id < 100).map(table => (
@@ -1164,7 +899,7 @@ export default function POSPage() {
                     Workshop Masaları
                 </h3>
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4 pb-20">
-                    {tables.filter(t => t.id >= 100).map(table => (
+                    {tables.filter(t => t.id >= 100 && t.id < 1000).map(table => (
                         <div
                             key={table.id}
                             onClick={() => (table.status === 'occupied' || table.alert) ? setSelectedTableId(table.id) : handleTableClick(table.id)}
@@ -1314,7 +1049,7 @@ export default function POSPage() {
                             {/* Header */}
                             <div className="p-4 border-b border-gray-100 flex items-center justify-between bg-gray-50">
                                 <div>
-                                    <h2 className="text-xl font-bold text-gray-900">Masa {selectedTable.id}</h2>
+                                    <h2 className="text-xl font-bold text-gray-900">{selectedTable.id === 1000 ? 'Takeaway' : `Masa ${selectedTable.id}`}</h2>
                                     <p className="text-sm text-gray-500">
                                         Adisyon Detayı • {getFormattedTime(selectedTable.startTime)}
                                     </p>
@@ -1418,17 +1153,11 @@ export default function POSPage() {
                                     </div>
                                 ) : (
                                     <>
-                                        {/* Select All Header */}
+                                        {/* Select All Header Removed */}
                                         <div className="flex items-center justify-between pb-2 border-b border-gray-100">
                                             <h4 className="text-xs font-bold text-gray-500 uppercase tracking-wider">
                                                 Ödenecek Siparişler ({selectedTable.items.length})
                                             </h4>
-                                            <button
-                                                onClick={toggleSelectAll}
-                                                className="text-xs text-brand-primary font-medium hover:underline"
-                                            >
-                                                {selectedItemIds.size === selectedTable.items.length ? 'Seçimi Kaldır' : 'Tümünü Seç'}
-                                            </button>
                                         </div>
 
                                         {/* Visual Explosion for Drawer: Show each unit separately */
@@ -1456,29 +1185,14 @@ export default function POSPage() {
                                                 // Since we exploded by remaining, remaining effectively is 1 for this row/unit
                                                 // const remaining = 1; 
 
-                                                const currentPayQty = (item.uniqueId && paymentQuantities[item.uniqueId] !== undefined)
-                                                    ? paymentQuantities[item.uniqueId]
-                                                    : 1; // Default to 1 for this visual unit
+                                                const currentPayQty = 1;
 
                                                 return (
                                                     <div
                                                         key={item.renderKey}
-                                                        className={`flex items-center justify-between p-3 bg-white border rounded-xl shadow-sm transition-all cursor-pointer ${item.uniqueId && selectedItemIds.has(item.uniqueId)
-                                                            ? 'border-brand-primary bg-brand-primary/5 ring-1 ring-brand-primary/20'
-                                                            : 'border-gray-100 hover:border-gray-200'
-                                                            }`}
-                                                        onClick={() => item.uniqueId && toggleItemSelection(item.uniqueId, item.quantity)}
+                                                        className="flex items-center justify-between p-3 bg-white border border-gray-100 rounded-xl shadow-sm transition-all hover:border-gray-200"
                                                     >
                                                         <div className="flex items-center gap-3">
-                                                            {/* Checkbox */}
-                                                            <div className={`w-5 h-5 rounded border-2 flex items-center justify-center transition-colors ${item.uniqueId && selectedItemIds.has(item.uniqueId)
-                                                                ? 'bg-brand-primary border-brand-primary'
-                                                                : 'border-gray-300 hover:border-gray-400'
-                                                                }`}>
-                                                                {item.uniqueId && selectedItemIds.has(item.uniqueId) && (
-                                                                    <HiCheck className="w-3 h-3 text-white" />
-                                                                )}
-                                                            </div>
                                                             <div>
                                                                 <div className="flex items-center gap-2">
                                                                     <div className="font-bold text-gray-900">{item.name}</div>
@@ -1529,31 +1243,7 @@ export default function POSPage() {
                                     )}
 
                                     {/* Selected Items Info & Input */}
-                                    {/* Selected Items Info & Input - ALWAYS VISIBLE */}
-                                    <div className="bg-blue-50 p-3 rounded-lg border border-blue-100 space-y-3 shadow-inner">
-                                        <div className="flex justify-between items-center text-sm text-brand-primary font-bold">
-                                            <span>Seçilen ({selectedItemIds.size} ürün)</span>
-                                            <span>
-                                                ₺{selectedTable.items
-                                                    .filter(i => selectedItemIds.has(i.id))
-                                                    .reduce((sum, i) => sum + (i.price * i.quantity), 0).toFixed(2)}
-                                            </span>
-                                        </div>
 
-                                        <div className="flex items-center gap-2 bg-white rounded border border-blue-200 p-2 shadow-sm">
-                                            <span className="text-xs font-bold text-blue-700 whitespace-nowrap px-1">Ödenecek Adet:</span>
-                                            <input
-                                                type="number"
-                                                min="1"
-                                                placeholder={selectedItemIds.size === 0 ? "Ürün seçiniz" : "Tümü"}
-                                                disabled={selectedItemIds.size === 0}
-                                                className="flex-1 border-0 p-1 h-8 text-base font-bold text-center text-gray-900 focus:ring-0 outline-none disabled:bg-gray-50 disabled:text-gray-400 placeholder:font-normal"
-                                                value={manualPaymentQty}
-                                                onChange={e => setManualPaymentQty(e.target.value)}
-                                                onClick={e => e.stopPropagation()}
-                                            />
-                                        </div>
-                                    </div>
 
                                     {/* Remaining Total Area */}
                                     <div className="space-y-1 pt-2 border-t border-gray-100">
@@ -1576,37 +1266,11 @@ export default function POSPage() {
                                     </div>
 
                                     {/* Payment Method Selector */}
-                                    <div className="pt-2 border-t border-gray-100">
-                                        <p className="text-[10px] font-bold text-gray-400 uppercase mb-2">Ödeme Yöntemi</p>
-                                        <div className="grid grid-cols-2 gap-2">
-                                            {(['Nakit', 'Banka Kartı'] as const).map(method => (
-                                                <button
-                                                    key={method}
-                                                    onClick={() => setSelectedPaymentMethod(method)}
-                                                    className={`py-2 text-[11px] font-bold rounded-lg border transition-all ${selectedPaymentMethod === method
-                                                        ? 'bg-orange-500 text-white border-orange-500 shadow-sm'
-                                                        : 'bg-white text-gray-600 border-gray-200 hover:border-orange-200'
-                                                        }`}
-                                                >
-                                                    {method}
-                                                </button>
-                                            ))}
-                                        </div>
-                                    </div>
+
 
                                     {/* Payment Buttons */}
                                     <div className="grid grid-cols-2 gap-3 pt-2">
-                                        <button
-                                            onClick={initiatePaySelectedItems}
-                                            disabled={selectedItemIds.size === 0 || payingSelected}
-                                            className={`py-3 font-bold rounded-xl transition-all flex items-center justify-center gap-2 shadow-sm ${selectedItemIds.size > 0
-                                                ? 'bg-brand-primary text-white hover:bg-brand-primary/90 shadow-brand-primary/30'
-                                                : 'bg-gray-100 text-gray-400 cursor-not-allowed'
-                                                }`}
-                                        >
-                                            <HiOutlineCurrencyDollar className="w-5 h-5" />
-                                            {payingSelected ? 'Ödeniyor...' : 'Seçilenleri Öde'}
-                                        </button>
+
 
                                         <button
                                             onClick={initiatePayAllItems}
@@ -1622,7 +1286,6 @@ export default function POSPage() {
                                     <button
                                         onClick={() => {
                                             setSelectedTableId(null);
-                                            setSelectedItemIds(new Set());
                                         }}
                                         className="w-full py-2 bg-gray-100 text-gray-700 font-bold rounded-lg hover:bg-gray-200 transition-colors flex items-center justify-center gap-2"
                                     >
@@ -1770,511 +1433,6 @@ export default function POSPage() {
                 )
             }
 
-            {/* Takeaway Modal */}
-            {
-                isTakeawaySelected && (
-                    <div className="fixed inset-0 z-50 flex justify-end">
-                        {/* Backdrop */}
-                        <div
-                            className="absolute inset-0 bg-black/20 backdrop-blur-sm transition-opacity"
-                            onClick={() => setIsTakeawaySelected(false)}
-                        />
-
-                        {/* Drawer Panel */}
-                        <div className="relative w-full max-w-md bg-white shadow-2xl h-full flex flex-col animate-in slide-in-from-right duration-300">
-                            {/* Header */}
-                            <div className="p-4 border-b border-gray-100 flex items-center justify-between bg-gradient-to-r from-orange-50 to-amber-50">
-                                <div className="flex items-center gap-3">
-                                    <div className="w-12 h-12 bg-gradient-to-br from-orange-500 to-amber-500 rounded-xl flex items-center justify-center shadow-lg">
-                                        <HiOutlineShoppingBag className="w-7 h-7 text-white" />
-                                    </div>
-                                    <div>
-                                        <h2 className="text-xl font-bold text-gray-900">Takeaway</h2>
-                                        <p className="text-sm text-gray-500">Paket Sipariş Takibi</p>
-                                    </div>
-                                </div>
-                                <button
-                                    onClick={() => setIsTakeawaySelected(false)}
-                                    className="p-2 hover:bg-gray-200 rounded-full transition-colors"
-                                >
-                                    <HiXMark className="w-6 h-6 text-gray-500" />
-                                </button>
-                            </div>
-
-                            {/* Daily Summary Card */}
-                            <div className="p-4 bg-gradient-to-br from-orange-500 to-amber-500 mx-4 mt-4 rounded-2xl shadow-lg">
-                                <div className="flex items-center justify-between text-white">
-                                    <div>
-                                        <p className="text-orange-100 text-sm font-medium">Günlük Sipariş Toplamı</p>
-                                        <p className="text-3xl font-bold mt-1">₺{dailyTakeawayTotal.toFixed(2)}</p>
-                                        <p className="text-orange-100 text-xs mt-1">{new Date().toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', year: 'numeric' })}</p>
-                                    </div>
-                                    <button
-                                        onClick={() => setShowTakeawayDetailPopup(true)}
-                                        className="px-4 py-2 bg-white/20 hover:bg-white/30 backdrop-blur-sm rounded-lg text-white font-bold text-sm flex items-center gap-2 transition-colors"
-                                    >
-                                        <HiOutlineDocumentText className="w-5 h-5" />
-                                        Detay
-                                    </button>
-                                </div>
-                                <div className="mt-3 pt-3 border-t border-white/20 flex gap-6">
-                                    <div>
-                                        <p className="text-orange-100 text-[10px] uppercase font-bold tracking-wider">Tamamlanan</p>
-                                        <p className="text-xl font-bold text-white">
-                                            {takeawayOrders.filter(o => o.status === 'tamamlandı' || o.deliveryStatus === 'completed').length}
-                                        </p>
-                                    </div>
-                                    <div>
-                                        <p className="text-orange-100 text-[10px] uppercase font-bold tracking-wider">Kalan Sipariş</p>
-                                        <p className="text-xl font-bold text-white">
-                                            {takeawayOrders.filter(o => o.status === 'bekleyen' || o.deliveryStatus === 'pending' || o.status === 'hazırlanıyor' || o.deliveryStatus === 'preparing').length}
-                                        </p>
-                                    </div>
-                                </div>
-                            </div>
-
-                            {/* Order Panels Container */}
-                            <div className="flex-1 overflow-y-auto p-4 space-y-4 bg-gray-50/50">
-                                {/* Payment Method Selector (Batch) */}
-                                <div className="bg-white p-3 rounded-xl border border-gray-200 shadow-sm">
-                                    <p className="text-[10px] font-bold text-gray-400 uppercase mb-2">Varsayılan Ödeme Yöntemi</p>
-                                    <div className="grid grid-cols-2 gap-2">
-                                        {(['Nakit', 'Banka Kartı'] as const).map(method => (
-                                            <button
-                                                key={method}
-                                                onClick={() => setSelectedPaymentMethod(method)}
-                                                className={`py-2 text-[10px] font-bold rounded-lg border transition-all ${selectedPaymentMethod === method
-                                                    ? 'bg-orange-500 text-white border-orange-500 shadow-sm'
-                                                    : 'bg-white text-gray-600 border-gray-200 hover:border-orange-200'
-                                                    }`}
-                                            >
-                                                {method}
-                                            </button>
-                                        ))}
-                                    </div>
-                                </div>
-                                {/* 1. Tamamlanan Siparişler Panel */}
-                                <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
-                                    <div className="p-3 bg-green-50 border-b border-green-100 flex items-center justify-between">
-                                        <div className="flex items-center gap-2">
-                                            <HiOutlineCheckCircle className="w-5 h-5 text-green-600" />
-                                            <h3 className="font-bold text-gray-800 text-sm italic">Tamamlanan Siparişler</h3>
-                                        </div>
-                                        <span className="bg-green-100 text-green-700 px-2 py-0.5 rounded-full text-xs font-bold">
-                                            {takeawayOrders.filter(o => o.status === 'tamamlandı' || o.deliveryStatus === 'completed').length}
-                                        </span>
-                                    </div>
-                                    <div className="divide-y divide-gray-50 max-h-48 overflow-y-auto">
-                                        {takeawayOrders.filter(o => o.status === 'tamamlandı' || o.deliveryStatus === 'completed').length === 0 ? (
-                                            <div className="p-4 text-center text-gray-400 text-xs italic">Tamamlanmış sipariş bulunmuyor.</div>
-                                        ) : (
-                                            takeawayOrders.filter(o => o.status === 'tamamlandı' || o.deliveryStatus === 'completed').map(order => (
-                                                <div
-                                                    key={order.id}
-                                                    className="p-3 hover:bg-gray-50 cursor-pointer transition-colors border-b border-gray-50 last:border-0"
-                                                    onClick={() => {
-                                                        // We could show detail here, for now reuse the detail popup logic
-                                                        setShowTakeawayDetailPopup(true);
-                                                    }}
-                                                >
-                                                    <div className="flex justify-between items-center">
-                                                        <div>
-                                                            <span className="font-mono text-gray-500 text-[10px]">#{order.id}</span>
-                                                            <span className="ml-2 font-bold text-gray-900">₺{order.total.toFixed(2)}</span>
-                                                        </div>
-                                                        <span className="text-[10px] text-gray-400">
-                                                            {new Date(order.createdAt).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })}
-                                                        </span>
-                                                    </div>
-                                                </div>
-                                            ))
-                                        )}
-                                    </div>
-                                </div>
-
-                                {/* 2. Hazırlanan Siparişler Panel */}
-                                <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
-                                    <div className="p-3 bg-amber-50 border-b border-amber-100 flex items-center justify-between">
-                                        <div className="flex items-center gap-2">
-                                            <div className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
-                                            <h3 className="font-bold text-gray-800 text-sm italic">Hazırlanan Siparişler : {takeawayOrders.filter(o => o.status === 'hazırlanıyor' || o.deliveryStatus === 'preparing').length}</h3>
-                                        </div>
-                                        <button
-                                            onClick={completePreparedOrders}
-                                            disabled={selectedPreparedOrderIds.size === 0}
-                                            className={`px-3 py-1 rounded-lg text-[11px] font-bold transition-all ${selectedPreparedOrderIds.size > 0
-                                                ? 'bg-green-500 text-white shadow-sm'
-                                                : 'bg-gray-100 text-gray-400'
-                                                }`}
-                                        >
-                                            Siparişi Tamamla
-                                        </button>
-                                    </div>
-                                    <div className="divide-y divide-gray-50 max-h-48 overflow-y-auto">
-                                        {takeawayOrders.filter(o => o.status === 'hazırlanıyor' || o.deliveryStatus === 'preparing').length === 0 ? (
-                                            <div className="p-4 text-center text-gray-400 text-xs italic">Hazırlanan sipariş bulunmuyor.</div>
-                                        ) : (
-                                            takeawayOrders.filter(o => o.status === 'hazırlanıyor' || o.deliveryStatus === 'preparing').map(order => {
-                                                let itemsArr: any[] = [];
-                                                try { itemsArr = JSON.parse(order.items); } catch (e) { }
-                                                return (
-                                                    <div
-                                                        key={order.id}
-                                                        className={`p-3 flex items-center gap-3 transition-colors ${selectedPreparedOrderIds.has(order.id) ? 'bg-brand-primary/5' : 'bg-white'}`}
-                                                    >
-                                                        <input
-                                                            type="checkbox"
-                                                            checked={selectedPreparedOrderIds.has(order.id)}
-                                                            onChange={() => togglePreparedOrderSelection(order.id)}
-                                                            className="w-4 h-4 rounded border-gray-300 text-brand-primary focus:ring-brand-primary"
-                                                        />
-                                                        <div className="flex-1 min-w-0">
-                                                            <div className="flex justify-between">
-                                                                <span className="text-xs font-bold text-gray-900 truncate">#{order.id} • {itemsArr.map(i => i.name).join(', ')}</span>
-                                                                <span className="font-bold text-amber-600 text-xs">₺{order.total.toFixed(2)}</span>
-                                                            </div>
-                                                        </div>
-                                                    </div>
-                                                );
-                                            })
-                                        )}
-                                    </div>
-                                </div>
-
-                                {/* 3. Bekleyen Siparişler Panel */}
-                                <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
-                                    <div className="p-3 bg-gray-50 border-b border-gray-200 flex items-center justify-between">
-                                        <h3 className="font-bold text-gray-800 text-sm italic">Bekleyen Siparişler : {takeawayOrders.filter(o => o.status === 'bekleyen' || o.deliveryStatus === 'pending').length}</h3>
-                                        <div className="flex items-center gap-2">
-                                            <button
-                                                onClick={prepareTakeawayOrder}
-                                                disabled={selectedPendingOrderIds.size === 0}
-                                                className={`px-3 py-1 rounded-lg text-[11px] font-bold transition-all ${selectedPendingOrderIds.size > 0
-                                                    ? 'bg-orange-500 text-white shadow-sm'
-                                                    : 'bg-gray-100 text-gray-400'
-                                                    }`}
-                                            >
-                                                Siparişi Hazırla
-                                            </button>
-                                            <button
-                                                onClick={() => {
-                                                    startNewTakeawayOrder();
-                                                    setShowTakeawayProductSelector(true);
-                                                }}
-                                                className="w-7 h-7 flex items-center justify-center bg-green-500 text-white rounded-lg hover:bg-green-600 transition-colors shadow-sm font-bold text-lg"
-                                                title="Yeni Sipariş Ekle"
-                                            >
-                                                +
-                                            </button>
-                                        </div>
-                                    </div>
-                                    <div className="divide-y divide-gray-50 max-h-60 overflow-y-auto">
-                                        {takeawayOrders.filter(o => o.status === 'bekleyen' || o.deliveryStatus === 'pending').length === 0 ? (
-                                            <div className="p-8 text-center text-gray-400 text-sm italic flex flex-col gap-2">
-                                                <HiOutlineShoppingBag className="w-8 h-8 mx-auto opacity-20" />
-                                                Henüz bekleyen sipariş bulunmuyor
-                                            </div>
-                                        ) : (
-                                            takeawayOrders.filter(o => o.status === 'bekleyen' || o.deliveryStatus === 'pending').map(order => {
-                                                const items: OrderItem[] = JSON.parse(order.items || '[]');
-                                                return (
-                                                    <div key={order.id} className="border-b border-gray-100 last:border-0">
-                                                        <div className={`p-2 flex items-center gap-3 ${activeTakeawayOrderId === order.id ? 'bg-orange-50' : 'bg-gray-50/30'}`}>
-                                                            <input
-                                                                type="checkbox"
-                                                                checked={selectedPendingOrderIds.has(order.id)}
-                                                                onChange={() => togglePendingOrderSelection(order.id)}
-                                                                className="w-4 h-4 rounded border-gray-300 text-brand-primary focus:ring-brand-primary"
-                                                            />
-                                                            <div
-                                                                className="flex-1 cursor-pointer"
-                                                                onClick={() => {
-                                                                    setActiveTakeawayOrderId(order.id);
-                                                                    setActiveTakeawayItems(items);
-                                                                }}
-                                                            >
-                                                                <div className="flex items-center justify-between">
-                                                                    <div className="flex items-center gap-2">
-                                                                        <span className="text-[10px] font-bold text-gray-400">#{order.id}</span>
-                                                                        {activeTakeawayOrderId === order.id && <span className="text-[10px] bg-orange-100 text-orange-600 px-1 rounded font-bold uppercase">Düzenleniyor</span>}
-                                                                    </div>
-                                                                    <button
-                                                                        onClick={(e) => {
-                                                                            e.stopPropagation();
-                                                                            setActiveTakeawayOrderId(order.id);
-                                                                            setActiveTakeawayItems(items);
-                                                                            setShowTakeawayProductSelector(true);
-                                                                        }}
-                                                                        className="px-2 py-1 bg-gray-900 text-white text-[10px] font-bold rounded flex items-center gap-1 hover:bg-gray-800 transition-colors"
-                                                                    >
-                                                                        <HiOutlinePlus className="w-3 h-3" />
-                                                                        Ürün Ekle
-                                                                    </button>
-                                                                </div>
-                                                            </div>
-                                                            <span className="font-bold text-xs">₺{order.total.toFixed(2)}</span>
-                                                        </div>
-                                                        <div className="divide-y divide-gray-50">
-                                                            {items.map(item => (
-                                                                <div key={item.id} className="p-3 bg-white border border-gray-100 rounded-xl shadow-sm mb-2 last:mb-0">
-                                                                    <div className="flex items-center justify-between mb-2">
-                                                                        <div className="flex items-center gap-2 min-w-0">
-                                                                            <span className={`font-bold text-sm truncate ${item.isIkram ? 'text-blue-600' : 'text-gray-900'}`}>
-                                                                                {item.name}
-                                                                            </span>
-                                                                            {item.isIkram && <span className="text-[10px] bg-blue-100 text-blue-600 px-1.5 py-0.5 rounded uppercase font-bold tracking-wide">İkram</span>}
-                                                                        </div>
-                                                                        <span className={`font-bold text-sm ${item.isIkram ? 'line-through text-gray-400' : 'text-gray-900'}`}>
-                                                                            ₺{(item.price * item.quantity).toFixed(2)}
-                                                                        </span>
-                                                                    </div>
-
-                                                                    <div className="flex items-center justify-between">
-                                                                        <div className="flex items-center gap-1 bg-gray-50 rounded-lg p-1 border border-gray-200">
-                                                                            <button
-                                                                                onClick={() => updateTakeawayOrderQuantity(order.id, item.id, -1)}
-                                                                                className="w-7 h-7 flex items-center justify-center bg-white rounded shadow-sm text-gray-700 hover:text-red-600 hover:bg-red-50 transition-colors"
-                                                                            >
-                                                                                {item.quantity === 1 ? <HiOutlineTrash className="w-4 h-4" /> : <HiOutlineMinus className="w-4 h-4" />}
-                                                                            </button>
-                                                                            <span className="w-8 text-center font-bold text-gray-900">{item.quantity}</span>
-                                                                            <button
-                                                                                onClick={() => updateTakeawayOrderQuantity(order.id, item.id, 1)}
-                                                                                className="w-7 h-7 flex items-center justify-center bg-white rounded shadow-sm text-gray-700 hover:text-green-600 hover:bg-green-50 transition-colors"
-                                                                            >
-                                                                                <HiOutlinePlus className="w-4 h-4" />
-                                                                            </button>
-                                                                        </div>
-                                                                        <button
-                                                                            onClick={() => toggleTakeawayIkram(order.id, item.id)}
-                                                                            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${item.isIkram
-                                                                                ? 'bg-blue-600 text-white shadow-blue-500/30'
-                                                                                : 'bg-blue-50 text-blue-600 border border-blue-100 hover:bg-blue-100'
-                                                                                }`}
-                                                                        >
-                                                                            İkram
-                                                                        </button>
-                                                                    </div>
-                                                                </div>
-                                                            ))}
-                                                        </div>
-                                                    </div>
-                                                );
-                                            })
-                                        )}
-                                    </div>
-                                    {takeawayOrders.filter(o => o.status === 'bekleyen' || o.deliveryStatus === 'pending').length > 0 && (
-                                        <div className="p-3 bg-gray-50 border-t border-gray-100 flex justify-between items-center">
-                                            <span className="text-xs font-bold text-gray-500">Bekleyen Toplam</span>
-                                            <span className="text-lg font-bold text-orange-600">
-                                                ₺{takeawayOrders.filter(o => o.status === 'bekleyen' || o.deliveryStatus === 'pending').reduce((sum, o) => sum + o.total, 0).toFixed(2)}
-                                            </span>
-                                        </div>
-                                    )}
-                                </div>
-                            </div>
-
-                            <div className="p-4 border-t border-gray-100 bg-gray-50 space-y-3">
-                                <button
-                                    onClick={() => {
-                                        startNewTakeawayOrder();
-                                        setShowTakeawayProductSelector(true);
-                                    }}
-                                    className="w-full py-3 bg-orange-500 text-white rounded-xl font-bold flex items-center justify-center gap-2 hover:bg-orange-600 transition-colors shadow-lg shadow-orange-500/30"
-                                >
-                                    <HiOutlinePlus className="w-5 h-5" />
-                                    Yeni Sipariş
-                                </button>
-                                <button
-                                    onClick={cancelSelectedOrders}
-                                    disabled={selectedPendingOrderIds.size === 0}
-                                    className={`w-full py-2.5 font-bold rounded-lg transition-colors flex items-center justify-center gap-2 ${selectedPendingOrderIds.size > 0
-                                        ? 'bg-red-50 text-red-600 hover:bg-red-100 border border-red-200'
-                                        : 'bg-gray-100 text-gray-400'
-                                        }`}
-                                >
-                                    <HiOutlineTrash className="w-5 h-5" />
-                                    Siparişi İptal Et
-                                </button>
-                                <button
-                                    onClick={() => setIsTakeawaySelected(false)}
-                                    className="w-full py-2.5 bg-gray-200 text-gray-700 font-bold rounded-lg hover:bg-gray-300 transition-colors flex items-center justify-center gap-2"
-                                >
-                                    <HiXMark className="w-5 h-5" />
-                                    Kapat
-                                </button>
-                            </div>
-
-                            {/* Product Selector Overlay */}
-                            {showTakeawayProductSelector && (
-                                <div className="absolute inset-x-0 bottom-0 top-20 bg-white rounded-t-2xl shadow-2xl z-20 flex flex-col animate-in slide-in-from-bottom duration-300">
-                                    <div className="p-4 border-b border-gray-100 flex items-center justify-between bg-orange-50">
-                                        <h3 className="font-bold text-lg text-gray-800">Ürün Seç</h3>
-                                        <button onClick={() => setShowTakeawayProductSelector(false)} className="p-2 bg-gray-100 rounded-full hover:bg-gray-200">
-                                            <HiXMark className="w-5 h-5" />
-                                        </button>
-                                    </div>
-                                    <div className="flex-1 overflow-y-auto p-4 grid grid-cols-2 gap-3">
-                                        {products.map(product => (
-                                            <button
-                                                key={product.id}
-                                                onClick={() => addItemToTakeaway(product)}
-                                                className="p-3 border border-gray-200 rounded-xl hover:border-orange-400 hover:bg-orange-50/50 text-left transition-colors flex flex-col gap-1"
-                                            >
-                                                <span className="font-bold text-gray-900">{product.name}</span>
-                                                <span className="text-sm text-gray-500">{product.category}</span>
-                                                <span className="text-orange-500 font-bold mt-auto">₺{product.price}</span>
-                                            </button>
-                                        ))}
-                                    </div>
-                                </div>
-                            )}
-                        </div>
-                    </div>
-                )
-            }
-
-            {/* Takeaway Detail Popup */}
-            {
-                showTakeawayDetailPopup && (
-                    <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-[60] flex items-center justify-center p-4">
-                        <div className="bg-white rounded-2xl w-full max-w-3xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
-                            {/* Popup Header */}
-                            <div className="p-6 border-b border-gray-100 flex justify-between items-center bg-gradient-to-r from-orange-50 to-amber-50">
-                                <div>
-                                    <h3 className="text-xl font-bold text-gray-900 flex items-center gap-2">
-                                        <HiOutlineShoppingBag className="w-6 h-6 text-orange-500" />
-                                        Takeaway Günlük Detay Raporu
-                                    </h3>
-                                    <p className="text-sm text-gray-500 mt-1">
-                                        {new Date().toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', year: 'numeric' })} • 00:00 - 24:00
-                                    </p>
-                                </div>
-                                <button
-                                    onClick={() => setShowTakeawayDetailPopup(false)}
-                                    className="text-gray-400 hover:text-gray-600 transition-colors p-2 hover:bg-gray-100 rounded-full"
-                                >
-                                    <HiXMark className="w-6 h-6" />
-                                </button>
-                            </div>
-
-                            {/* Popup Content */}
-                            <div id="takeaway-print-area" className="flex-1 overflow-y-auto p-6 space-y-6">
-                                {/* Summary Stats */}
-                                <div className="grid grid-cols-3 gap-4">
-                                    <div className="p-4 bg-orange-50 rounded-xl border border-orange-100">
-                                        <div className="text-xs font-bold text-orange-600 uppercase">Toplam Sipariş</div>
-                                        <div className="text-2xl font-bold text-gray-900 mt-1">{takeawayOrders.length}</div>
-                                    </div>
-                                    <div className="p-4 bg-amber-50 rounded-xl border border-amber-100">
-                                        <div className="text-xs font-bold text-amber-600 uppercase">Toplam Ciro</div>
-                                        <div className="text-2xl font-bold text-gray-900 mt-1">₺{dailyTakeawayTotal.toFixed(2)}</div>
-                                    </div>
-                                    <div className="p-4 bg-yellow-50 rounded-xl border border-yellow-100">
-                                        <div className="text-xs font-bold text-yellow-600 uppercase">Ortalama</div>
-                                        <div className="text-2xl font-bold text-gray-900 mt-1">
-                                            ₺{takeawayOrders.length > 0 ? (dailyTakeawayTotal / takeawayOrders.length).toFixed(2) : '0.00'}
-                                        </div>
-                                    </div>
-                                </div>
-
-                                {/* Orders Table */}
-                                <div>
-                                    <h4 className="font-bold text-gray-800 mb-3">Sipariş Detayları</h4>
-                                    {takeawayOrders.length === 0 ? (
-                                        <div className="text-center py-8 text-gray-400">
-                                            <p>Bugün için takeaway sipariş bulunmuyor.</p>
-                                        </div>
-                                    ) : (
-                                        <div className="border border-gray-200 rounded-xl overflow-hidden">
-                                            <table className="w-full text-sm">
-                                                <thead className="bg-gray-50 text-gray-600">
-                                                    <tr>
-                                                        <th className="px-4 py-3 text-left font-bold">Sipariş No</th>
-                                                        <th className="px-4 py-3 text-left font-bold">Saat</th>
-                                                        <th className="px-4 py-3 text-left font-bold">Ürünler</th>
-                                                        <th className="px-4 py-3 text-left font-bold">Durum</th>
-                                                        <th className="px-4 py-3 text-right font-bold">Tutar</th>
-                                                    </tr>
-                                                </thead>
-                                                <tbody className="divide-y divide-gray-100">
-                                                    {takeawayOrders.map(order => {
-                                                        let orderItems: any[] = [];
-                                                        try {
-                                                            const parsed = JSON.parse(order.items);
-                                                            orderItems = Array.isArray(parsed) ? parsed : [];
-                                                        } catch (e) { orderItems = []; }
-                                                        return (
-                                                            <tr key={order.id} className="hover:bg-gray-50">
-                                                                <td className="px-4 py-3 font-mono text-gray-500">#{order.id}</td>
-                                                                <td className="px-4 py-3 text-gray-600">
-                                                                    {new Date(order.createdAt).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })}
-                                                                </td>
-                                                                <td className="px-4 py-3 text-gray-600">
-                                                                    {orderItems.map(i => `${i.name} x${i.quantity}`).join(', ')}
-                                                                </td>
-                                                                <td className="px-4 py-3">
-                                                                    <span className={`text-xs px-2 py-1 rounded-full font-medium ${order.status === 'tamamlandı' ? 'bg-green-100 text-green-700' :
-                                                                        order.status === 'hazırlanıyor' ? 'bg-amber-100 text-amber-700' :
-                                                                            'bg-gray-100 text-gray-600'
-                                                                        }`}>
-                                                                        {order.status}
-                                                                    </span>
-                                                                </td>
-                                                                <td className="px-4 py-3 text-right font-bold text-gray-900">₺{order.total.toFixed(2)}</td>
-                                                            </tr>
-                                                        );
-                                                    })}
-                                                </tbody>
-                                                <tfoot className="bg-gray-50 font-bold">
-                                                    <tr>
-                                                        <td colSpan={4} className="px-4 py-3 text-right text-gray-700">TOPLAM</td>
-                                                        <td className="px-4 py-3 text-right text-xl text-orange-600">₺{dailyTakeawayTotal.toFixed(2)}</td>
-                                                    </tr>
-                                                </tfoot>
-                                            </table>
-                                        </div>
-                                    )}
-                                </div>
-                            </div>
-
-                            {/* Popup Footer */}
-                            <div className="p-6 border-t border-gray-100 flex justify-end gap-3 bg-gray-50">
-                                <button
-                                    onClick={() => setShowTakeawayDetailPopup(false)}
-                                    className="px-6 py-2.5 font-bold text-gray-600 hover:text-gray-800 hover:bg-gray-200 rounded-lg transition-colors"
-                                >
-                                    Kapat
-                                </button>
-                                <button
-                                    onClick={() => {
-                                        const printContent = document.getElementById('takeaway-print-area');
-                                        const win = window.open('', '', 'height=700,width=1000');
-                                        if (win && printContent) {
-                                            win.document.write('<html><head><title>Takeaway Günlük Raporu</title>');
-                                            win.document.write('<link href="https://cdn.jsdelivr.net/npm/tailwindcss@2.2.19/dist/tailwind.min.css" rel="stylesheet">');
-                                            win.document.write('<style>@media print { body { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }</style>');
-                                            win.document.write('</head><body class="p-8">');
-                                            win.document.write('<div class="flex items-center gap-3 mb-6">');
-                                            win.document.write('<h1 class="text-2xl font-bold">MODART - Takeaway Günlük Raporu</h1>');
-                                            win.document.write('</div>');
-                                            win.document.write(`<p class="mb-6 text-gray-500">${new Date().toLocaleString('tr-TR')}</p>`);
-                                            win.document.write(printContent.innerHTML);
-                                            win.document.write('</body></html>');
-                                            win.document.close();
-                                            win.print();
-                                        }
-                                    }}
-                                    className="px-6 py-2.5 bg-orange-500 text-white font-bold rounded-lg hover:bg-orange-600 flex items-center gap-2 shadow-lg shadow-orange-500/30"
-                                >
-                                    <HiOutlineArrowDownTray className="w-5 h-5" />
-                                    PDF İndir
-                                </button>
-                            </div>
-                        </div>
-                    </div>
-                )
-            }
             {/* Close Table Confirmation Modal */}
             {
                 showCloseTableModal && tableToClose !== null && (
@@ -2344,8 +1502,6 @@ export default function POSPage() {
                                                     t.id === id ? { ...t, status: 'empty', items: [], paidItems: [], paidTotal: 0, startTime: undefined, alert: undefined, activeOrderId: undefined, pendingRequests: [] } : t
                                                 ));
                                                 setSelectedTableId(null);
-                                                setSelectedItemIds(new Set());
-                                                setPaymentQuantities({});
 
                                             } catch (e) {
                                                 alert('Masa kapatılamadı');

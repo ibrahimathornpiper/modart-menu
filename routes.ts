@@ -1253,19 +1253,31 @@ router.post('/backups/create', async (req, res) => {
         const filename = `backup-${Date.now()}.sql`;
         const filepath = path.join(backupDir, filename);
 
-        // Postgres dump command
+        // Docker Exec Postgres dump
         const dbUrl = process.env.DATABASE_URL;
         if (!dbUrl) return res.status(500).json({ error: 'No DB URL' });
 
-        const cmd = `pg_dump "${dbUrl}" > "${filepath}"`;
+        try {
+            const parsed = new URL(dbUrl);
+            const user = parsed.username;
+            const password = parsed.password;
+            const dbName = parsed.pathname.slice(1);
+            const containerName = 'modart_postgres';
 
-        exec(cmd, (error, stdout, stderr) => {
-            if (error) {
-                console.error(`Backup error: ${error}`);
-                return res.status(500).json({ error: 'Backup failed' });
-            }
-            res.json({ success: true, filename, message: 'Backup created' });
-        });
+            // Redirect stdout from docker exec to file on host
+            const cmd = `docker exec -e PGPASSWORD="${password}" ${containerName} pg_dump -U ${user} ${dbName} > "${filepath}"`;
+
+            exec(cmd, (error, stdout, stderr) => {
+                if (error) {
+                    console.error(`Backup error: ${error}`);
+                    return res.status(500).json({ error: 'Backup failed' });
+                }
+                res.json({ success: true, filename, message: 'Backup created' });
+            });
+        } catch (e) {
+            console.error('URL Parse Error:', e);
+            return res.status(500).json({ error: 'Invalid DB URL' });
+        }
     } catch (error) {
         res.status(500).json({ error: 'Failed to create backup' });
     }
@@ -1287,30 +1299,39 @@ router.post('/backups/restore', async (req, res) => {
         }
 
         const { exec } = await import('child_process');
-        let dbUrl = process.env.DATABASE_URL || '';
+        const dbUrl = process.env.DATABASE_URL;
 
-        // Strip query parameters for PSQL compatibility (e.g. ?schema=public)
-        if (dbUrl && dbUrl.includes('?')) {
-            dbUrl = dbUrl.split('?')[0];
-        }
+        if (!dbUrl) return res.status(500).json({ error: 'No DB URL' });
 
-        let cmd = '';
-        if (filename.endsWith('.gz')) {
-            cmd = `zcat "${filepath}" | psql "${dbUrl}"`;
-        } else {
-            cmd = `psql "${dbUrl}" < "${filepath}"`;
-        }
+        try {
+            const parsed = new URL(dbUrl);
+            const user = parsed.username;
+            const password = parsed.password;
+            const dbName = parsed.pathname.slice(1);
+            const containerName = 'modart_postgres';
 
-        console.log(`[RESTORE] Executing: ${cmd}`);
-
-        exec(cmd, (error, stdout, stderr) => {
-            if (error) {
-                console.error(`Restore error: ${error}`);
-                console.error(`Restore Stderr: ${stderr}`);
-                return res.status(500).json({ error: 'Restore failed', details: stderr });
+            let cmd = '';
+            // Using -i for docker exec to accept input stream
+            if (filename.endsWith('.gz')) {
+                cmd = `zcat "${filepath}" | docker exec -i -e PGPASSWORD="${password}" ${containerName} psql -U ${user} -d ${dbName}`;
+            } else {
+                cmd = `cat "${filepath}" | docker exec -i -e PGPASSWORD="${password}" ${containerName} psql -U ${user} -d ${dbName}`;
             }
-            res.json({ success: true, message: 'Restored successfully' });
-        });
+
+            console.log(`[RESTORE] Executing restore on container ${containerName}`);
+
+            exec(cmd, (error, stdout, stderr) => {
+                if (error) {
+                    console.error(`Restore error: ${error}`);
+                    console.error(`Restore Stderr: ${stderr}`);
+                    return res.status(500).json({ error: 'Restore failed', details: stderr });
+                }
+                res.json({ success: true, message: 'Restored successfully' });
+            });
+        } catch (e) {
+            console.error('URL Parse Error:', e);
+            return res.status(500).json({ error: 'Invalid DB URL' });
+        }
 
     } catch (error) {
         console.error("Restore Exception:", error);
