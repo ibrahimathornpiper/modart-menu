@@ -77,6 +77,9 @@ export default function POSPage() {
         tableId: number;
     } | null>(null);
 
+    const [selectedItemIds, setSelectedItemIds] = useState<Set<string>>(new Set()); // For checkbox selection
+    const [paymentQuantities, setPaymentQuantities] = useState<{ [itemId: string]: number }>({}); // Track quantity to pay per item
+    const [payingSelected, setPayingSelected] = useState(false); // Loading state for pay selected
     const [payingAll, setPayingAll] = useState(false); // Loading state for pay all
     const [isReportModalOpen, setIsReportModalOpen] = useState(false); // Report modal state
     const [dailyStats, setDailyStats] = useState({
@@ -88,8 +91,11 @@ export default function POSPage() {
 
 
 
+    const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<'Nakit' | 'Banka Kartı'>('Nakit');
+
     // Takeaway State
     const [allDailyOrders, setAllDailyOrders] = useState<Order[]>([]); // All orders for Z-Report
+    const [manualPaymentQty, setManualPaymentQty] = useState<string>(''); // Default empty = full pay
 
 
     // Polling interval ref to clear on unmount
@@ -411,6 +417,75 @@ export default function POSPage() {
     // Toggle item checkbox selection
 
 
+    // Toggle item checkbox selection
+    const toggleItemSelection = (uniqueId: string, defaultQty: number = 0) => {
+        setSelectedItemIds(prev => {
+            const newSet = new Set(prev);
+            if (newSet.has(uniqueId)) {
+                newSet.delete(uniqueId);
+            } else {
+                newSet.add(uniqueId);
+                // Initialize default full quantity for payment
+                if (!paymentQuantities[uniqueId]) {
+                    setPaymentQty(uniqueId, defaultQty);
+                }
+            }
+            return newSet;
+        });
+    };
+
+    // Select/Deselect all items
+    const toggleSelectAll = () => {
+        if (!selectedTable) return;
+        // Check filtering logic? Assuming all items in table.items are visible
+        if (selectedItemIds.size === selectedTable.items.length) {
+            setSelectedItemIds(new Set());
+            setPaymentQuantities({});
+        } else {
+            const allIds = new Set<string>();
+            selectedTable.items.forEach(i => {
+                if (i.uniqueId) {
+                    allIds.add(i.uniqueId);
+                    if (!paymentQuantities[i.uniqueId]) {
+                        setPaymentQty(i.uniqueId, getRemainingQty(i, selectedTable.paidItems));
+                    }
+                }
+            });
+            setSelectedItemIds(allIds);
+        }
+    };
+
+    const initiatePaySelectedItems = () => {
+        if (!selectedTable || !selectedTable.activeOrderId) return;
+
+        // Validation check before opening modal
+        const manualQty = parseInt(manualPaymentQty);
+        const paymentData = selectedTable.items
+            .filter(item => item.uniqueId && selectedItemIds.has(item.uniqueId))
+            .map(item => {
+                const uid = item.uniqueId!;
+                let qty = item.quantity;
+                if (!isNaN(manualQty) && manualQty > 0) {
+                    qty = manualQty;
+                } else if (paymentQuantities[uid] !== undefined) {
+                    qty = paymentQuantities[uid];
+                }
+                return {
+                    id: item.id,
+                    quantity: Math.min(qty, item.quantity),
+                    uniqueId: uid
+                };
+            });
+
+        if (paymentData.length === 0) {
+            alert('Lütfen ödenecek ürünleri seçin.');
+            return;
+        }
+
+        setPendingPaymentContext({ type: 'selected', tableId: selectedTable.id });
+        setShowPaymentMethodModal(true);
+    };
+
     const initiatePayAllItems = () => {
         if (!selectedTable) return;
         setPendingPaymentContext({ type: 'all', tableId: selectedTable.id });
@@ -423,20 +498,55 @@ export default function POSPage() {
 
         setShowPaymentMethodModal(false);
 
-        // Pay All logic only
-        setPayingAll(true);
-        try {
-            if (table.activeOrderId) {
-                await ordersAPI.payAll(table.activeOrderId, method);
+        if (pendingPaymentContext.type === 'selected') {
+            const manualQty = parseInt(manualPaymentQty);
+            const paymentData = table.items
+                .filter(item => item.uniqueId && selectedItemIds.has(item.uniqueId))
+                .map(item => {
+                    const uid = item.uniqueId!;
+                    let qty = item.quantity;
+                    if (!isNaN(manualQty) && manualQty > 0) {
+                        qty = manualQty;
+                    } else if (paymentQuantities[uid] !== undefined) {
+                        qty = paymentQuantities[uid];
+                    }
+                    return {
+                        id: item.id,
+                        quantity: Math.min(qty, item.quantity),
+                        uniqueId: uid
+                    };
+                });
+
+            setPayingSelected(true);
+            try {
+                // Use the selected method
+                await ordersAPI.paySelected(table.activeOrderId!, paymentData, method);
+                setPayingSelected(false);
+                setPaymentQuantities({});
+                setSelectedItemIds(new Set());
+                setManualPaymentQty('');
+                alert('Ödeme alındı');
+                await loadData();
+            } catch (error) {
+                setPayingSelected(false);
+                alert('Ödeme başarısız: ' + (error as Error).message);
             }
-            setTableToClose(table.id);
-            setCloseTableModalMode('payment_success');
-            setShowCloseTableModal(true);
-            await loadData();
-        } catch (error) {
-            alert('Toplu ödeme işlemi başarısız: ' + (error as Error).message);
-        } finally {
-            setPayingAll(false);
+        } else {
+            // Pay All
+            setPayingAll(true);
+            try {
+                if (table.activeOrderId) {
+                    await ordersAPI.payAll(table.activeOrderId, method);
+                }
+                setTableToClose(table.id);
+                setCloseTableModalMode('payment_success');
+                setShowCloseTableModal(true);
+                await loadData();
+            } catch (error) {
+                alert('Toplu ödeme işlemi başarısız: ' + (error as Error).message);
+            } finally {
+                setPayingAll(false);
+            }
         }
         setPendingPaymentContext(null);
     };
@@ -1153,11 +1263,17 @@ export default function POSPage() {
                                     </div>
                                 ) : (
                                     <>
-                                        {/* Select All Header Removed */}
+                                        {/* Select All Header */}
                                         <div className="flex items-center justify-between pb-2 border-b border-gray-100">
                                             <h4 className="text-xs font-bold text-gray-500 uppercase tracking-wider">
                                                 Ödenecek Siparişler ({selectedTable.items.length})
                                             </h4>
+                                            <button
+                                                onClick={toggleSelectAll}
+                                                className="text-xs text-brand-primary font-medium hover:underline"
+                                            >
+                                                {selectedItemIds.size === selectedTable.items.length ? 'Seçimi Kaldır' : 'Tümünü Seç'}
+                                            </button>
                                         </div>
 
                                         {/* Visual Explosion for Drawer: Show each unit separately */
@@ -1185,14 +1301,29 @@ export default function POSPage() {
                                                 // Since we exploded by remaining, remaining effectively is 1 for this row/unit
                                                 // const remaining = 1; 
 
-                                                const currentPayQty = 1;
+                                                const currentPayQty = (item.uniqueId && paymentQuantities[item.uniqueId] !== undefined)
+                                                    ? paymentQuantities[item.uniqueId]
+                                                    : 1; // Default to 1 for this visual unit
 
                                                 return (
                                                     <div
                                                         key={item.renderKey}
-                                                        className="flex items-center justify-between p-3 bg-white border border-gray-100 rounded-xl shadow-sm transition-all hover:border-gray-200"
+                                                        className={`flex items-center justify-between p-3 bg-white border rounded-xl shadow-sm transition-all cursor-pointer ${item.uniqueId && selectedItemIds.has(item.uniqueId)
+                                                            ? 'border-brand-primary bg-brand-primary/5 ring-1 ring-brand-primary/20'
+                                                            : 'border-gray-100 hover:border-gray-200'
+                                                            }`}
+                                                        onClick={() => item.uniqueId && toggleItemSelection(item.uniqueId, item.quantity)}
                                                     >
                                                         <div className="flex items-center gap-3">
+                                                            {/* Checkbox */}
+                                                            <div className={`w-5 h-5 rounded border-2 flex items-center justify-center transition-colors ${item.uniqueId && selectedItemIds.has(item.uniqueId)
+                                                                ? 'bg-brand-primary border-brand-primary'
+                                                                : 'border-gray-300 hover:border-gray-400'
+                                                                }`}>
+                                                                {item.uniqueId && selectedItemIds.has(item.uniqueId) && (
+                                                                    <HiCheck className="w-3 h-3 text-white" />
+                                                                )}
+                                                            </div>
                                                             <div>
                                                                 <div className="flex items-center gap-2">
                                                                     <div className="font-bold text-gray-900">{item.name}</div>
@@ -1228,6 +1359,8 @@ export default function POSPage() {
                                     <HiOutlinePlus className="w-5 h-5" />
                                     Ürün Ekle
                                 </button>
+
+
 
                                 {/* Totals & Payment */}
                                 <div className="bg-white p-4 rounded-xl border border-gray-200 space-y-3">
@@ -1270,7 +1403,17 @@ export default function POSPage() {
 
                                     {/* Payment Buttons */}
                                     <div className="grid grid-cols-2 gap-3 pt-2">
-
+                                        <button
+                                            onClick={initiatePaySelectedItems}
+                                            disabled={selectedItemIds.size === 0 || payingSelected}
+                                            className={`py-3 font-bold rounded-xl transition-all flex items-center justify-center gap-2 shadow-sm ${selectedItemIds.size > 0
+                                                ? 'bg-brand-primary text-white hover:bg-brand-primary/90 shadow-brand-primary/30'
+                                                : 'bg-gray-100 text-gray-400 cursor-not-allowed'
+                                                }`}
+                                        >
+                                            <HiOutlineCurrencyDollar className="w-5 h-5" />
+                                            {payingSelected ? 'Ödeniyor...' : 'Seçilenleri Öde'}
+                                        </button>
 
                                         <button
                                             onClick={initiatePayAllItems}
@@ -1286,6 +1429,8 @@ export default function POSPage() {
                                     <button
                                         onClick={() => {
                                             setSelectedTableId(null);
+                                            setSelectedItemIds(new Set());
+                                            setPaymentQuantities({});
                                         }}
                                         className="w-full py-2 bg-gray-100 text-gray-700 font-bold rounded-lg hover:bg-gray-200 transition-colors flex items-center justify-center gap-2"
                                     >
@@ -1436,86 +1581,113 @@ export default function POSPage() {
             {/* Close Table Confirmation Modal */}
             {
                 showCloseTableModal && tableToClose !== null && (
-                    <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
-                        <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm overflow-hidden animate-in zoom-in-95 duration-200">
-                            <div className={`p-6 text-center ${closeTableModalMode === 'payment_success' ? 'bg-green-50' : 'bg-red-50'}`}>
-                                <div className={`w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4 ${closeTableModalMode === 'payment_success' ? 'bg-green-100' : 'bg-red-100'}`}>
-                                    {closeTableModalMode === 'payment_success' ? (
+                    <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-in fade-in duration-200">
+                        {closeTableModalMode === 'payment_success' ? (
+                            /* Payment Success Design */
+                            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm overflow-hidden animate-in zoom-in-95 duration-200">
+                                <div className="p-6 text-center border-b border-gray-100 bg-green-50/50">
+                                    <div className="w-16 h-16 bg-green-100 rounded-full flex items-center justify-center mx-auto mb-4 shadow-sm">
                                         <HiCheck className="w-8 h-8 text-green-600" />
-                                    ) : (
-                                        <HiOutlineTrash className="w-8 h-8 text-red-600" />
-                                    )}
+                                    </div>
+                                    <h3 className="text-xl font-bold text-gray-900 mb-1">Ödeme Başarılı!</h3>
+                                    <p className="text-gray-500 text-sm">
+                                        Ödeme işlemi başarıyla tamamlandı.
+                                    </p>
                                 </div>
-                                <h3 className="text-xl font-bold text-gray-900 mb-2">
-                                    {closeTableModalMode === 'payment_success' ? 'Ödeme Başarılı!' : 'Masayı Kapat?'}
-                                </h3>
-                                <p className="text-gray-500 text-sm">
-                                    {closeTableModalMode === 'payment_success'
-                                        ? 'Ödeme işlemi tamamlandı. Masayı kapatmak ister misiniz?'
-                                        : 'Bu masayı kapatmak istediğinize emin misiniz?'}
-                                </p>
-                            </div>
-                            <div className="p-4 bg-white border-t border-gray-100 flex gap-3">
-                                <button
-                                    onClick={() => {
-                                        setShowCloseTableModal(false);
-                                        setTableToClose(null);
-                                        setCloseTableModalMode('confirm_close'); // Reset default
-                                        // If payment success, we might want to refresh? Already refreshed in payAllItems
-                                    }}
-                                    className="flex-1 py-3 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold rounded-xl transition-colors"
-                                >
-                                    İptal
-                                </button>
-                                <button
-                                    onClick={async () => {
-                                        if (tableToClose) {
-                                            // Execute Close logic
-                                            const id = tableToClose;
-                                            const table = tables.find(t => t.id === id);
-
-                                            try {
-                                                // Logic duplicated from old closeTable, simplified
-                                                if (table?.activeOrderId && closeTableModalMode !== 'payment_success') {
-                                                    // If explicitly closing without payAllItems (which already paid), maybe just close?
-                                                    // Original logic forced completion.
-                                                    await ordersAPI.update(table.activeOrderId, {
-                                                        status: 'tamamlandı',
-                                                        deliveryStatus: 'completed'
-                                                    });
-                                                } else if (table && table.items.length > 0 && !table.activeOrderId) {
-                                                    await ordersAPI.create({
-                                                        tableNumber: id,
-                                                        items: JSON.stringify(table.items),
-                                                        total: calculateTotal(table.items),
-                                                        status: 'tamamlandı',
-                                                        deliveryStatus: 'completed',
-                                                    });
+                                <div className="p-4 bg-white">
+                                    <button
+                                        onClick={async () => {
+                                            if (tableToClose) {
+                                                const id = tableToClose;
+                                                const table = tables.find(t => t.id === id);
+                                                try {
+                                                    await tablesAPI.deactivate(id);
+                                                    if (table?.pendingRequests) {
+                                                        await Promise.all(table.pendingRequests.map(r => requestsAPI.decline(r.id)));
+                                                    }
+                                                    setTables(prev => prev.map(t =>
+                                                        t.id === id ? { ...t, status: 'empty', items: [], paidItems: [], paidTotal: 0, startTime: undefined, alert: undefined, activeOrderId: undefined, pendingRequests: [] } : t
+                                                    ));
+                                                    setSelectedTableId(null);
+                                                } catch (e) {
+                                                    alert('Masa kapatılamadı');
                                                 }
-
-                                                await tablesAPI.deactivate(id);
-                                                if (table?.pendingRequests) {
-                                                    await Promise.all(table.pendingRequests.map(r => requestsAPI.decline(r.id)));
-                                                }
-
-                                                setTables(prev => prev.map(t =>
-                                                    t.id === id ? { ...t, status: 'empty', items: [], paidItems: [], paidTotal: 0, startTime: undefined, alert: undefined, activeOrderId: undefined, pendingRequests: [] } : t
-                                                ));
-                                                setSelectedTableId(null);
-
-                                            } catch (e) {
-                                                alert('Masa kapatılamadı');
                                             }
-                                        }
-                                        setShowCloseTableModal(false);
-                                        setTableToClose(null);
-                                    }}
-                                    className={`flex-1 py-3 font-bold text-white rounded-xl transition-colors shadow-lg ${closeTableModalMode === 'payment_success' ? 'bg-green-600 hover:bg-green-700 shadow-green-500/30' : 'bg-red-600 hover:bg-red-700 shadow-red-500/30'}`}
-                                >
-                                    {closeTableModalMode === 'payment_success' ? 'Evet, Kapat' : 'Evet, Kapat'}
-                                </button>
+                                            setShowCloseTableModal(false);
+                                            setTableToClose(null);
+                                        }}
+                                        className="w-full py-4 bg-green-600 hover:bg-green-700 text-white font-bold rounded-xl transition-all shadow-lg shadow-green-600/20 flex items-center justify-center gap-2"
+                                    >
+                                        <HiXMark className="w-5 h-5" />
+                                        Masayı Kapat
+                                    </button>
+                                </div>
                             </div>
-                        </div>
+                        ) : (
+                            /* Confirm Close Design */
+                            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm overflow-hidden animate-in zoom-in-95 duration-200">
+                                <div className="p-6 text-center bg-red-50">
+                                    <div className="w-16 h-16 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-4">
+                                        <HiOutlineTrash className="w-8 h-8 text-red-600" />
+                                    </div>
+                                    <h3 className="text-xl font-bold text-gray-900 mb-2">Masayı Kapat?</h3>
+                                    <p className="text-gray-500 text-sm">
+                                        Bu masayı kapatmak istediğinize emin misiniz?
+                                    </p>
+                                </div>
+                                <div className="p-4 bg-white border-t border-gray-100 flex gap-3">
+                                    <button
+                                        onClick={() => {
+                                            setShowCloseTableModal(false);
+                                            setTableToClose(null);
+                                            setCloseTableModalMode('confirm_close');
+                                        }}
+                                        className="flex-1 py-3 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold rounded-xl transition-colors"
+                                    >
+                                        İptal
+                                    </button>
+                                    <button
+                                        onClick={async () => {
+                                            if (tableToClose) {
+                                                const id = tableToClose;
+                                                const table = tables.find(t => t.id === id);
+                                                try {
+                                                    if (table?.activeOrderId) {
+                                                        await ordersAPI.update(table.activeOrderId, {
+                                                            status: 'tamamlandı',
+                                                            deliveryStatus: 'completed'
+                                                        });
+                                                    } else if (table && table.items.length > 0 && !table.activeOrderId) {
+                                                        await ordersAPI.create({
+                                                            tableNumber: id,
+                                                            items: JSON.stringify(table.items),
+                                                            total: calculateTotal(table.items),
+                                                            status: 'tamamlandı',
+                                                            deliveryStatus: 'completed',
+                                                        });
+                                                    }
+                                                    await tablesAPI.deactivate(id);
+                                                    if (table?.pendingRequests) {
+                                                        await Promise.all(table.pendingRequests.map(r => requestsAPI.decline(r.id)));
+                                                    }
+                                                    setTables(prev => prev.map(t =>
+                                                        t.id === id ? { ...t, status: 'empty', items: [], paidItems: [], paidTotal: 0, startTime: undefined, alert: undefined, activeOrderId: undefined, pendingRequests: [] } : t
+                                                    ));
+                                                    setSelectedTableId(null);
+                                                } catch (e) {
+                                                    alert('Masa kapatılamadı');
+                                                }
+                                            }
+                                            setShowCloseTableModal(false);
+                                            setTableToClose(null);
+                                        }}
+                                        className="flex-1 py-3 bg-red-600 hover:bg-red-700 text-white font-bold rounded-xl transition-colors shadow-lg shadow-red-500/30"
+                                    >
+                                        Evet, Kapat
+                                    </button>
+                                </div>
+                            </div>
+                        )}
                     </div>
                 )
             }
