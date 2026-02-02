@@ -1591,10 +1591,19 @@ export default function POSPage() {
                                     </div>
                                     <h3 className="text-xl font-bold text-gray-900 mb-1">Ödeme Başarılı!</h3>
                                     <p className="text-gray-500 text-sm">
-                                        Ödeme işlemi başarıyla tamamlandı.
+                                        Ödeme işlemi başarıyla tamamlandı. Masayı kapatmak ister misiniz?
                                     </p>
                                 </div>
-                                <div className="p-4 bg-white">
+                                <div className="p-4 bg-white flex gap-3">
+                                    <button
+                                        onClick={() => {
+                                            setShowCloseTableModal(false);
+                                            setTableToClose(null);
+                                        }}
+                                        className="flex-1 py-3 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold rounded-xl transition-colors"
+                                    >
+                                        Hayır
+                                    </button>
                                     <button
                                         onClick={async () => {
                                             if (tableToClose) {
@@ -1616,10 +1625,10 @@ export default function POSPage() {
                                             setShowCloseTableModal(false);
                                             setTableToClose(null);
                                         }}
-                                        className="w-full py-4 bg-green-600 hover:bg-green-700 text-white font-bold rounded-xl transition-all shadow-lg shadow-green-600/20 flex items-center justify-center gap-2"
+                                        className="flex-1 py-3 bg-green-600 hover:bg-green-700 text-white font-bold rounded-xl transition-all shadow-lg shadow-green-600/20 flex items-center justify-center gap-2"
                                     >
                                         <HiXMark className="w-5 h-5" />
-                                        Masayı Kapat
+                                        Evet
                                     </button>
                                 </div>
                             </div>
