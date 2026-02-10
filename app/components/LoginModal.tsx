@@ -4,6 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import { Link } from 'react-router';
 import { HiXMark } from "react-icons/hi2";
 import { FcGoogle } from "react-icons/fc";
+import { FaFacebook, FaInstagram } from "react-icons/fa";
 
 interface LoginModalProps {
     isOpen: boolean;
@@ -13,19 +14,35 @@ interface LoginModalProps {
 
 export function LoginModal({ isOpen, onClose, onSuccess }: LoginModalProps) {
     const { login } = useAuth();
+    const [email, setEmail] = useState('');
+    const [password, setPassword] = useState('');
+    const [error, setError] = useState<string | null>(null);
     const [loading, setLoading] = useState(false);
 
     if (!isOpen) return null;
 
-    const handleLogin = (e: React.FormEvent) => {
+    const handleLogin = async (e: React.FormEvent) => {
         e.preventDefault();
         setLoading(true);
-        // Simulate network delay
-        setTimeout(() => {
-            login('Demo Kullanıcı', 'demo@modart.com');
+        setError(null);
+
+        try {
+            const success = await login(email, password);
+            if (success) {
+                onSuccess();
+            } else {
+                setError('Giriş başarısız. Lütfen bilgilerinizi kontrol edin.');
+            }
+        } catch (err) {
+            setError('Bir hata oluştu.');
+        } finally {
             setLoading(false);
-            onSuccess();
-        }, 800);
+        }
+    };
+
+    const handleSocialLogin = (provider: string) => {
+        // Redirect to backend OAuth route
+        window.location.href = `/api/auth/${provider.toLowerCase()}`;
     };
 
     return (
@@ -53,9 +70,28 @@ export function LoginModal({ isOpen, onClose, onSuccess }: LoginModalProps) {
                     <p className="text-gray-500">Atölye kaydınızı oluşturmak için lütfen devam edin.</p>
                 </div>
 
-                <form className="space-y-4" onSubmit={handleLogin}>
+                <div className="space-y-3 mb-6">
                     <button
                         type="button"
+                        onClick={() => handleSocialLogin('Facebook')}
+                        className="w-full flex items-center justify-center gap-3 bg-[#1877F2] text-white font-medium py-3 px-4 rounded-xl hover:bg-[#1877F2]/90 transition-all shadow-md"
+                    >
+                        <FaFacebook className="w-5 h-5" />
+                        Facebook ile Devam Et
+                    </button>
+
+                    <button
+                        type="button"
+                        onClick={() => handleSocialLogin('Instagram')}
+                        className="w-full flex items-center justify-center gap-3 bg-gradient-to-r from-[#833AB4] via-[#FD1D1D] to-[#FCAF45] text-white font-medium py-3 px-4 rounded-xl hover:opacity-90 transition-all shadow-md"
+                    >
+                        <FaInstagram className="w-5 h-5" />
+                        Instagram ile Devam Et
+                    </button>
+
+                    <button
+                        type="button"
+                        onClick={() => handleSocialLogin('Google')}
                         className="w-full flex items-center justify-center gap-3 bg-white border border-brand-secondary text-gray-700 font-medium py-3 px-4 rounded-xl hover:bg-brand-secondary/50 transition-all"
                     >
                         <FcGoogle className="w-5 h-5" />
@@ -67,20 +103,32 @@ export function LoginModal({ isOpen, onClose, onSuccess }: LoginModalProps) {
                             <div className="w-full border-t border-brand-secondary"></div>
                         </div>
                         <div className="relative flex justify-center text-xs uppercase">
-                            <span className="bg-white px-2 text-gray-500">veya</span>
+                            <span className="bg-white px-2 text-gray-500">Normal Giriş</span>
                         </div>
                     </div>
+                </div>
 
+                {error && (
+                    <div className="p-3 text-sm text-red-600 bg-red-50 border border-red-100 rounded-xl mb-4">
+                        {error}
+                    </div>
+                )}
+
+                <form className="space-y-4" onSubmit={handleLogin}>
                     <div className="space-y-3">
                         <input
-                            type="email"
-                            placeholder="E-posta adresi"
+                            type="text"
+                            placeholder="Kullanıcı Adı veya E-posta"
+                            value={email}
+                            onChange={(e) => setEmail(e.target.value)}
                             className="w-full px-4 py-3 rounded-xl border border-brand-secondary focus:ring-2 focus:ring-brand-primary/20 focus:border-brand-primary outline-none"
                             required
                         />
                         <input
                             type="password"
                             placeholder="Şifre"
+                            value={password}
+                            onChange={(e) => setPassword(e.target.value)}
                             className="w-full px-4 py-3 rounded-xl border border-brand-secondary focus:ring-2 focus:ring-brand-primary/20 focus:border-brand-primary outline-none"
                             required
                         />

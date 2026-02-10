@@ -14,6 +14,7 @@ interface WorkshopModalProps {
         capacity: number;
         filled: number;
         isExpired?: boolean;
+        type?: string; // Added type
     } | null;
     isOpen: boolean;
     onClose: () => void;
@@ -26,6 +27,7 @@ export function WorkshopModal({ workshop, isOpen, onClose, onReserve }: Workshop
     const isFull = workshop.filled >= workshop.capacity;
     const progress = Math.min((workshop.filled / workshop.capacity) * 100, 100);
     const spotsLeft = workshop.capacity - workshop.filled;
+    const isMonthly = workshop.type === 'monthly';
 
     const handleReserve = () => {
         onClose();
@@ -59,7 +61,7 @@ export function WorkshopModal({ workshop, isOpen, onClose, onReserve }: Workshop
                     <div className="absolute top-4 left-4">
                         {workshop.isExpired ? (
                             <span className="bg-gray-800 text-white text-xs font-bold px-3 py-1.5 rounded-full uppercase tracking-wide">
-                                Süresi Doldu
+                                BİTTİ
                             </span>
                         ) : isFull ? (
                             <span className="bg-red-500 text-white text-xs font-bold px-3 py-1.5 rounded-full uppercase tracking-wide shadow-md">
@@ -96,35 +98,17 @@ export function WorkshopModal({ workshop, isOpen, onClose, onReserve }: Workshop
                         {workshop.description}
                     </p>
 
-                    {/* Capacity Progress */}
-                    {!workshop.isExpired && (
-                        <div className="mb-6 bg-brand-cream/50 rounded-xl p-4">
-                            <div className="flex items-center gap-2 mb-2">
-                                <HiOutlineUserGroup className="w-5 h-5 text-brand-primary" />
-                                <span className="text-sm font-semibold text-gray-700">Kapasite Durumu</span>
-                            </div>
-                            <div className="flex justify-between text-xs mb-2 font-medium">
-                                <span className={isFull ? 'text-red-500' : 'text-brand-primary'}>
-                                    {isFull ? 'Kontenjan doldu' : `${spotsLeft} kişilik yer kaldı`}
-                                </span>
-                                <span className="text-gray-400">{workshop.filled}/{workshop.capacity} kayıtlı</span>
-                            </div>
-                            <div className="h-2 w-full bg-gray-100 rounded-full overflow-hidden">
-                                <div
-                                    className={`h-full rounded-full transition-all ${isFull ? 'bg-red-500' : 'bg-brand-primary'}`}
-                                    style={{ width: `${progress}%` }}
-                                ></div>
-                            </div>
-                        </div>
-                    )}
+
 
                     {/* Footer / Action */}
                     <div className="mt-auto pt-4 border-t border-brand-secondary">
                         <div className="flex items-center justify-between mb-4">
-                            <div className="flex items-center gap-2">
-                                <HiOutlineCurrencyDollar className="w-6 h-6 text-brand-primary" />
-                                <span className="text-2xl font-bold text-brand-primary">₺{workshop.price}</span>
-                            </div>
+                            {!isMonthly && (
+                                <div className="flex items-center gap-2">
+                                    <HiOutlineCurrencyDollar className="w-6 h-6 text-brand-primary" />
+                                    <span className="text-2xl font-bold text-brand-primary">₺{workshop.price}</span>
+                                </div>
+                            )}
                         </div>
 
                         <button

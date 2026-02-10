@@ -82,6 +82,7 @@ export interface Product {
 
 export const productsAPI = {
     getAll: () => apiFetch<Product[]>('/api/products'),
+    getPosSorted: () => apiFetch<{ prioritized: Product[], alphabetical: Product[] }>('/api/products/pos-sorted'),
     create: (product: Omit<Product, 'id'>) => apiFetch<Product>('/api/products', {
         method: 'POST',
         body: JSON.stringify(product),
@@ -294,6 +295,8 @@ export interface Customer {
     note?: string;
     hasDebt?: boolean;
     hasAbsenteeism?: boolean;
+    categoryId?: number;
+    category?: { id: number; name: string };
 }
 
 export const customersAPI = {
@@ -311,6 +314,27 @@ export const customersAPI = {
     }),
     getOrders: (id: string) => apiFetch<Order[]>(`/api/customers/${id}/orders`),
     getWorkshops: (id: string) => apiFetch<any[]>(`/api/customers/${id}/workshops`),
+};
+
+// ============ CUSTOMER CATEGORIES ============
+export interface CustomerCategory {
+    id: number;
+    name: string;
+}
+
+export const customerCategoriesAPI = {
+    getAll: () => apiFetch<CustomerCategory[]>('/api/customer-categories'),
+    create: (name: string) => apiFetch<CustomerCategory>('/api/customer-categories', {
+        method: 'POST',
+        body: JSON.stringify({ name }),
+    }),
+    update: (id: number, name: string) => apiFetch<CustomerCategory>(`/api/customer-categories/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ name }),
+    }),
+    delete: (id: number) => apiFetch<{ success: boolean }>(`/api/customer-categories/${id}`, {
+        method: 'DELETE',
+    }),
 };
 
 // ============ STOCKS ============
@@ -425,6 +449,10 @@ export const analyticsAPI = {
     reset: () => apiFetch<{ success: boolean }>('/api/analytics/reset', {
         method: 'POST',
     }),
+    getRecommendations: (itemIds: string[]) => apiFetch<any[]>('/api/analytics/recommendations', {
+        method: 'POST',
+        body: JSON.stringify({ itemIds })
+    }),
 };
 
 
@@ -522,5 +550,7 @@ export const backupsAPI = {
         method: 'POST',
     }),
 };
+
+
 
 

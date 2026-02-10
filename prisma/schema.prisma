@@ -95,6 +95,18 @@ model Order {
   payments       String   @default("[]") // JSON array of payments: [{amount, method, timestamp}]
 }
 
+model ZReport {
+  id              Int      @id @default(autoincrement())
+  date            DateTime @default(now())
+  totalRevenue    Float
+  totalOrders     Int
+  paymentMethods  String   // JSON: {cash, credit, debit}
+  topProducts     String   // JSON array
+  takeawayRevenue Float
+  takeawayCount   Int
+  createdAt       DateTime @default(now())
+}
+
 model Analytic {
   id        Int      @id @default(autoincrement())
   type      String
@@ -114,8 +126,16 @@ model Customer {
   lastVisit         String
   ordersCount       Int      @default(0)
   note              String?  // Admin notes
+  categoryId        Int?     // Link to CustomerCategory
+  category          CustomerCategory? @relation(fields: [categoryId], references: [id])
   orders            Order[]
   registrations     WorkshopRegistration[]
+}
+
+model CustomerCategory {
+  id        Int        @id @default(autoincrement())
+  name      String     @unique
+  customers Customer[]
 }
 
 model WorkshopRegistration {

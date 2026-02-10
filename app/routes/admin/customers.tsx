@@ -1,18 +1,21 @@
 import React, { useState, useEffect } from 'react';
 import { HiOutlineMagnifyingGlass, HiOutlineXMark, HiOutlineSparkles, HiOutlinePencilSquare, HiOutlineTrash, HiOutlineUser, HiOutlineShoppingBag, HiOutlineCalendar } from "react-icons/hi2";
-import { customersAPI, type Customer, type Order } from '../../services/api';
+import { customersAPI, workshopsAPI, customerCategoriesAPI, type Customer, type Order, type CustomerCategory } from '../../services/api';
 
 export default function CustomersPage() {
     const [filter, setFilter] = useState('Tümü');
     const [searchQuery, setSearchQuery] = useState('');
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [customers, setCustomers] = useState<Customer[]>([]);
+    const [categories, setCategories] = useState<CustomerCategory[]>([]);
     const [loading, setLoading] = useState(true);
     const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
     const [customerOrders, setCustomerOrders] = useState<Order[]>([]);
-    const [customerWorkshops, setCustomerWorkshops] = useState<any[]>([]); // New state for workshops
-    const [selectedTab, setSelectedTab] = useState<'profile' | 'orders' | 'workshops'>('profile'); // New state for tabs
+    const [customerWorkshops, setCustomerWorkshops] = useState<any[]>([]);
+    const [selectedTab, setSelectedTab] = useState<'profile' | 'orders' | 'workshops'>('profile');
     const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+    const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
+    const [newCategoryName, setNewCategoryName] = useState('');
     const [expandedOrderId, setExpandedOrderId] = useState<number | null>(null);
 
     const toggleOrder = (orderId: number) => {
@@ -32,8 +35,24 @@ export default function CustomersPage() {
     });
 
     useEffect(() => {
-        loadCustomers();
+        loadData();
     }, []);
+
+    const loadData = async () => {
+        setLoading(true);
+        try {
+            const [customersData, categoriesData] = await Promise.all([
+                customersAPI.getAll(),
+                customerCategoriesAPI.getAll()
+            ]);
+            setCustomers(customersData);
+            setCategories(categoriesData);
+        } catch (error) {
+            console.error('Failed to load data:', error);
+        } finally {
+            setLoading(false);
+        }
+    };
 
     const loadCustomers = async () => {
         try {
@@ -41,13 +60,15 @@ export default function CustomersPage() {
             setCustomers(data);
         } catch (error) {
             console.error('Failed to load customers:', error);
-        } finally {
-            setLoading(false);
         }
     };
 
     const filteredCustomers = customers.filter(c => {
-        const matchesFilter = filter === 'Tümü' || c.source === filter;
+        const matchesFilter = filter === 'Tümü' ||
+            (filter === 'Monthly Workshop' && c.category?.name === 'Monthly Workshop') ||
+            (filter === 'Special Event' && c.category?.name === 'Special Event') ||
+            (c.category?.name === filter);
+
         const matchesSearch =
             c.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
             c.email.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -106,6 +127,7 @@ export default function CustomersPage() {
                 phone: selectedCustomer.phone,
                 segment: selectedCustomer.segment,
                 note: selectedCustomer.note,
+                categoryId: selectedCustomer.categoryId,
             });
             await loadCustomers();
             setIsEditModalOpen(false);
@@ -126,6 +148,48 @@ export default function CustomersPage() {
         }
     };
 
+    const handleTogglePayment = async (workshopId: string, registrationId: number, currentPaidStatus: boolean) => {
+        if (!confirm(currentPaidStatus ? 'Ödeme durumunu "Ödenmedi" olarak değiştirmek istiyor musunuz?' : 'Ödeme durumunu "Ödendi" olarak değiştirmek istiyor musunuz?')) return;
+
+        try {
+            await workshopsAPI.updateRegistration(workshopId, registrationId, {
+                paid: !currentPaidStatus,
+                paymentMethod: !currentPaidStatus ? 'Nakit' : undefined // Default to Nakit or clear
+            });
+
+            // Update local state
+            setCustomerWorkshops(prev => prev.map(reg => {
+                if (reg.id === registrationId) {
+                    return { ...reg, paid: !currentPaidStatus };
+                }
+                return reg;
+            }));
+
+            // Refresh customers list to update stats if needed
+            // await loadCustomers(); 
+        } catch (error) {
+            alert('Ödeme durumu güncellenemedi: ' + (error as Error).message);
+        }
+    };
+
+    const handleToggleAttendance = async (workshopId: string, registrationId: number, currentAttendedStatus: boolean) => {
+        try {
+            await workshopsAPI.updateRegistration(workshopId, registrationId, {
+                attended: !currentAttendedStatus
+            });
+
+            // Update local state
+            setCustomerWorkshops(prev => prev.map(reg => {
+                if (reg.id === registrationId) {
+                    return { ...reg, attended: !currentAttendedStatus };
+                }
+                return reg;
+            }));
+        } catch (error) {
+            alert('Katılım durumu güncellenemedi: ' + (error as Error).message);
+        }
+    };
+
     const getSourceColor = (source: string) => {
         switch (source) {
             case 'Instagram': return 'bg-pink-100 text-pink-700';
@@ -133,7 +197,21 @@ export default function CustomersPage() {
             case 'Google': return 'bg-green-100 text-green-700';
             case 'Manual': return 'bg-gray-100 text-gray-700';
             case 'Website': return 'bg-purple-100 text-purple-700';
-            default: return 'bg-gray-100 text-gray-700';
+            default: return 'bg-indigo-100 text-indigo-700';
+        }
+    };
+
+    const handleCreateCategory = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!newCategoryName.trim()) return;
+        try {
+            await customerCategoriesAPI.create(newCategoryName.trim());
+            const updatedCategories = await customerCategoriesAPI.getAll();
+            setCategories(updatedCategories);
+            setNewCategoryName('');
+            setIsCategoryModalOpen(false);
+        } catch (error) {
+            alert('Kategori oluşturulamadı: ' + (error as Error).message);
         }
     };
 
@@ -170,6 +248,12 @@ export default function CustomersPage() {
                 </div>
                 <div className="flex gap-2">
                     <button
+                        onClick={() => setIsCategoryModalOpen(true)}
+                        className="px-4 py-2 bg-white border border-gray-300 cursor-pointer text-gray-700 rounded-lg text-sm font-medium hover:bg-gray-50 transition-colors shadow-sm"
+                    >
+                        Kategorileri Yönet
+                    </button>
+                    <button
                         onClick={() => setIsModalOpen(true)}
                         className="px-4 py-2 bg-brand-primary cursor-pointer text-white rounded-lg text-sm font-medium hover:bg-brand-primary/90 transition-colors shadow-sm"
                     >
@@ -205,7 +289,7 @@ export default function CustomersPage() {
                 {/* Filters and Search */}
                 <div className="p-4 border-b border-brand-secondary flex flex-col md:flex-row justify-between gap-4 items-center">
                     <div className="flex gap-2 overflow-x-auto w-full md:w-auto pb-2 md:pb-0">
-                        {['Tümü', 'Instagram', 'Facebook', 'Google', 'Website', 'Manual'].map(f => (
+                        {Array.from(new Set(['Tümü', 'Monthly Workshop', 'Special Event', ...categories.map(c => c.name)])).map(f => (
                             <button
                                 key={f}
                                 onClick={() => setFilter(f)}
@@ -240,7 +324,7 @@ export default function CustomersPage() {
                             <tr>
                                 <th className="px-6 py-4">MÜŞTERİ</th>
                                 <th className="px-6 py-4">İLETİŞİM</th>
-                                <th className="px-6 py-4">KAYNAK</th>
+                                <th className="px-6 py-4">KATEGORİ</th>
                                 <th className="px-6 py-4">SEGMENT</th>
                                 <th className="px-6 py-4">TOPLAM HARCAMA</th>
                                 <th className="px-6 py-4">SİPARİŞLER</th>
@@ -253,7 +337,7 @@ export default function CustomersPage() {
                                     key={customer.id}
                                     className={`
                                         transition-colors group cursor-pointer
-                                        ${(customer.hasDebt || customer.hasAbsenteeism) ? 'bg-yellow-50 hover:bg-yellow-100' : 'hover:bg-gray-50/50'}
+                                        ${customer.hasAbsenteeism ? 'bg-red-50 hover:bg-red-100' : (customer.hasDebt ? 'bg-yellow-50 hover:bg-yellow-100' : 'hover:bg-gray-50/50')}
                                     `}
                                     onClick={() => handleEditClick(customer)}
                                 >
@@ -270,9 +354,13 @@ export default function CustomersPage() {
                                     </td>
                                     <td className="px-6 py-4 text-gray-600">{customer.phone || '-'}</td>
                                     <td className="px-6 py-4">
-                                        <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${getSourceColor(customer.source)}`}>
-                                            {customer.source}
-                                        </span>
+                                        {customer.category ? (
+                                            <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-indigo-100 text-indigo-700">
+                                                {customer.category.name}
+                                            </span>
+                                        ) : (
+                                            <span className="text-gray-400 italic font-medium">Kategorisiz</span>
+                                        )}
                                     </td>
                                     <td className="px-6 py-4">
                                         <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${getSegmentColor(customer.segment)}`}>
@@ -383,6 +471,64 @@ export default function CustomersPage() {
                 </div>
             )}
 
+            {/* Category Management Modal */}
+            {isCategoryModalOpen && (
+                <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50 backdrop-blur-sm">
+                    <div className="bg-white rounded-xl shadow-2xl w-full max-w-md overflow-hidden animate-in fade-in zoom-in duration-200">
+                        <div className="px-6 py-4 border-b border-gray-100 flex justify-between items-center bg-gray-50">
+                            <h3 className="font-bold text-lg text-gray-900">Kategorileri Yönet</h3>
+                            <button onClick={() => setIsCategoryModalOpen(false)} className="text-gray-400 hover:text-gray-600 transition-colors">
+                                <HiOutlineXMark className="w-5 h-5" />
+                            </button>
+                        </div>
+                        <div className="p-6 space-y-4">
+                            <form onSubmit={handleCreateCategory} className="flex gap-2">
+                                <input
+                                    required
+                                    type="text"
+                                    placeholder="Yeni kategori adı..."
+                                    className="flex-1 px-3 py-2 rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-brand-primary/50"
+                                    value={newCategoryName}
+                                    onChange={e => setNewCategoryName(e.target.value)}
+                                />
+                                <button
+                                    type="submit"
+                                    className="px-4 py-2 bg-brand-primary text-white font-semibold rounded-lg hover:bg-brand-primary/90 transition-colors"
+                                >
+                                    Ekle
+                                </button>
+                            </form>
+                            <div className="max-h-64 overflow-y-auto space-y-2">
+                                {categories.length > 0 ? (
+                                    categories.map(cat => (
+                                        <div key={cat.id} className="flex justify-between items-center p-2 bg-gray-50 rounded-lg group">
+                                            <span className="font-medium text-gray-700">{cat.name}</span>
+                                            <button
+                                                onClick={async () => {
+                                                    if (confirm('Bu kategoriyi silmek istediğinize emin misiniz?')) {
+                                                        try {
+                                                            await customerCategoriesAPI.delete(cat.id);
+                                                            setCategories(categories.filter(c => c.id !== cat.id));
+                                                        } catch (e) {
+                                                            alert('Silinemedi: ' + (e as Error).message);
+                                                        }
+                                                    }
+                                                }}
+                                                className="p-1 text-gray-400 hover:text-red-500 opacity-0 group-hover:opacity-100 transition-opacity"
+                                            >
+                                                <HiOutlineTrash className="w-4 h-4" />
+                                            </button>
+                                        </div>
+                                    ))
+                                ) : (
+                                    <p className="text-center text-gray-500 text-sm italic py-4">Henüz kategori eklenmedi.</p>
+                                )}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            )}
+
             {/* Edit Customer Modal */}
             {isEditModalOpen && selectedCustomer && (
                 <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50 backdrop-blur-sm">
@@ -479,6 +625,27 @@ export default function CustomersPage() {
                                                     <option value="regular">Düzenli</option>
                                                     <option value="vip">VIP</option>
                                                 </select>
+                                            </div>
+                                            <div>
+                                                <label className="block text-sm font-medium text-gray-700 mb-1">Kategori</label>
+                                                <select
+                                                    className="w-full px-3 py-2 rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-brand-primary/50"
+                                                    value={selectedCustomer.categoryId || ''}
+                                                    onChange={e => setSelectedCustomer({ ...selectedCustomer, categoryId: e.target.value ? parseInt(e.target.value) : undefined })}
+                                                >
+                                                    <option value="">Kategori Seçin</option>
+                                                    {categories.map(cat => (
+                                                        <option key={cat.id} value={cat.id}>{cat.name}</option>
+                                                    ))}
+                                                </select>
+                                            </div>
+                                            <div>
+                                                <label className="block text-sm font-medium text-gray-700 mb-1">Edinim Kaynağı</label>
+                                                <div className="flex items-center gap-2 px-3 py-2 bg-gray-50 rounded-lg border border-gray-200">
+                                                    <span className={`px-2 py-0.5 rounded-full text-xs font-bold ${getSourceColor(selectedCustomer.source)}`}>
+                                                        {selectedCustomer.source}
+                                                    </span>
+                                                </div>
                                             </div>
                                         </div>
                                         <div>
@@ -612,18 +779,28 @@ export default function CustomersPage() {
                                                                 </td>
                                                                 <td className="px-4 py-3 text-gray-900">
                                                                     {reg.workshop?.price ? `₺${reg.workshop.price}` : '-'}
-                                                                    {reg.paid ? <span className="text-xs text-green-600 ml-1">(Ödendi)</span> : <span className="text-xs text-red-400 ml-1">(Ödenmedi)</span>}
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => handleTogglePayment(reg.workshopId, reg.id, reg.paid)}
+                                                                        className={`ml-2 text-xs font-bold px-2 py-0.5 rounded cursor-pointer transition-colors ${reg.paid
+                                                                            ? 'bg-green-100 text-green-700 hover:bg-green-200'
+                                                                            : 'bg-red-100 text-red-700 hover:bg-red-200'
+                                                                            }`}
+                                                                    >
+                                                                        {reg.paid ? 'Ödendi' : 'Ödenmedi'}
+                                                                    </button>
                                                                 </td>
                                                                 <td className="px-4 py-3">
-                                                                    {reg.attended ? (
-                                                                        <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-green-100 text-green-700">
-                                                                            Katıldı
-                                                                        </span>
-                                                                    ) : (
-                                                                        <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-gray-100 text-gray-500">
-                                                                            Katılmadı/Gelecek
-                                                                        </span>
-                                                                    )}
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => handleToggleAttendance(reg.workshopId, reg.id, reg.attended)}
+                                                                        className={`px-2 py-0.5 rounded-full text-xs font-semibold cursor-pointer transition-colors ${reg.attended
+                                                                            ? 'bg-green-100 text-green-700 hover:bg-green-200'
+                                                                            : 'bg-gray-100 text-gray-500 hover:bg-gray-200'
+                                                                            }`}
+                                                                    >
+                                                                        {reg.attended ? 'Katıldı' : 'Katılmadı/Gelecek'}
+                                                                    </button>
                                                                 </td>
                                                                 <td className="px-4 py-3 text-right font-medium">
                                                                     {reg.guestCount > 1 ? `+${reg.guestCount - 1} kişi` : 'Tek'}

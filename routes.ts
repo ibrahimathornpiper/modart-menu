@@ -6,8 +6,115 @@ import fs from 'fs';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import multer from 'multer';
+import passport from 'passport';
+import { Strategy as GoogleStrategy } from 'passport-google-oauth20';
+import { Strategy as FacebookStrategy } from 'passport-facebook';
+import { Strategy as InstagramStrategy } from 'passport-instagram';
 
 const router = express.Router();
+
+// ============ PASSPORT CONFIG ============
+passport.use(new GoogleStrategy({
+    clientID: process.env.GOOGLE_CLIENT_ID || 'dummy',
+    clientSecret: process.env.GOOGLE_CLIENT_SECRET || 'dummy',
+    callbackURL: "/api/auth/google/callback"
+}, async (accessToken: any, refreshToken: any, profile: any, done: any) => {
+    try {
+        const email = profile.emails?.[0]?.value;
+        const name = profile.displayName;
+        const user = await getOrCreateSocialUser({ email, name, source: 'Google' });
+        return done(null, user);
+    } catch (err) {
+        return done(err);
+    }
+}));
+
+passport.use(new FacebookStrategy({
+    clientID: process.env.FACEBOOK_APP_ID || 'dummy',
+    clientSecret: process.env.FACEBOOK_APP_SECRET || 'dummy',
+    callbackURL: "/api/auth/facebook/callback",
+    profileFields: ['id', 'displayName', 'emails']
+}, async (accessToken: any, refreshToken: any, profile: any, done: any) => {
+    try {
+        const email = profile.emails?.[0]?.value;
+        const name = profile.displayName;
+        const user = await getOrCreateSocialUser({ email, name, source: 'Facebook' });
+        return done(null, user);
+    } catch (err) {
+        return done(err);
+    }
+}));
+
+// Instagram Strategy often requires Facebook Business Login now, 
+// using generic OAuth2 or specific strategy if available.
+passport.use(new InstagramStrategy({
+    clientID: process.env.INSTAGRAM_CLIENT_ID || 'dummy',
+    clientSecret: process.env.INSTAGRAM_CLIENT_SECRET || 'dummy',
+    callbackURL: "/api/auth/instagram/callback"
+}, async (accessToken: any, refreshToken: any, profile: any, done: any) => {
+    try {
+        const name = profile.displayName || profile.username;
+        const user = await getOrCreateSocialUser({ name, source: 'Instagram' });
+        return done(null, user);
+    } catch (err) {
+        return done(err);
+    }
+}));
+
+// Helper for social login de-duplication and sync
+async function getOrCreateSocialUser(data: { email?: string, name: string, source: string }) {
+    // 1. Sync with Customer (CRM)
+    const customer = await getOrCreateUser({
+        name: data.name,
+        email: data.email,
+        source: data.source
+    });
+
+    // 2. Sync with User (Auth)
+    const username = data.email || `social_${data.source.toLowerCase()}_${Date.now()}`;
+    let user = await prisma.user.findUnique({ where: { username } });
+
+    if (!user) {
+        user = await prisma.user.create({
+            data: {
+                username,
+                name: data.name,
+                email: data.email,
+                password: bcrypt.hashSync(Math.random().toString(36), 10), // Random password
+                role: 'user'
+            }
+        });
+    }
+    return user;
+}
+
+// ============ AUTH ROUTES ============
+router.get('/auth/google', passport.authenticate('google', { scope: ['profile', 'email'] }));
+router.get('/auth/google/callback',
+    passport.authenticate('google', { session: false }),
+    (req: any, res) => {
+        const token = jwt.sign({ id: req.user.id, username: req.user.username }, process.env.JWT_SECRET || 'secret');
+        res.redirect(`${process.env.AUTH_REDIRECT_URL || '/'}?token=${token}&user=${encodeURIComponent(JSON.stringify(req.user))}`);
+    }
+);
+
+router.get('/auth/facebook', passport.authenticate('facebook', { scope: ['email'] }));
+router.get('/auth/facebook/callback',
+    passport.authenticate('facebook', { session: false }),
+    (req: any, res) => {
+        const token = jwt.sign({ id: req.user.id, username: req.user.username }, process.env.JWT_SECRET || 'secret');
+        res.redirect(`${process.env.AUTH_REDIRECT_URL || '/'}?token=${token}&user=${encodeURIComponent(JSON.stringify(req.user))}`);
+    }
+);
+
+router.get('/auth/instagram', passport.authenticate('instagram'));
+router.get('/auth/instagram/callback',
+    passport.authenticate('instagram', { session: false }),
+    (req: any, res) => {
+        const token = jwt.sign({ id: req.user.id, username: req.user.username }, process.env.JWT_SECRET || 'secret');
+        res.redirect(`${process.env.AUTH_REDIRECT_URL || '/'}?token=${token}&user=${encodeURIComponent(JSON.stringify(req.user))}`);
+    }
+);
 
 // Configure Multer for file uploads
 const storage = multer.diskStorage({
@@ -27,17 +134,21 @@ const storage = multer.diskStorage({
 const upload = multer({ storage });
 
 // === HELPER: User Deduplication (Task 3) ===
-async function getOrCreateUser(userData: { name?: string, phone?: string, email?: string }) {
-    const { name, phone, email } = userData;
+async function getOrCreateUser(userData: { name?: string, phone?: string, email?: string, source?: string }) {
+    const { name, phone, email, source = 'Manual' } = userData;
     if (!phone && !email) return null; // Can't de-dupe without identifiers
 
     // 1. Priority: Phone
     if (phone) {
         const existing = await prisma.customer.findFirst({ where: { phone } });
         if (existing) {
-            // Merge email if missing
-            if (email && !existing.email) {
-                return await prisma.customer.update({ where: { id: existing.id }, data: { email } });
+            // Merge email and update source if needed
+            const updateData: any = {};
+            if (email && !existing.email) updateData.email = email;
+            if (source !== 'Manual' && existing.source === 'Manual') updateData.source = source;
+
+            if (Object.keys(updateData).length > 0) {
+                return await prisma.customer.update({ where: { id: existing.id }, data: updateData });
             }
             return existing;
         }
@@ -47,8 +158,12 @@ async function getOrCreateUser(userData: { name?: string, phone?: string, email?
     if (email) {
         const existing = await prisma.customer.findUnique({ where: { email } });
         if (existing) {
-            if (phone && !existing.phone) {
-                return await prisma.customer.update({ where: { id: existing.id }, data: { phone } });
+            const updateData: any = {};
+            if (phone && !existing.phone) updateData.phone = phone;
+            if (source !== 'Manual' && existing.source === 'Manual') updateData.source = source;
+
+            if (Object.keys(updateData).length > 0) {
+                return await prisma.customer.update({ where: { id: existing.id }, data: updateData });
             }
             return existing;
         }
@@ -60,7 +175,7 @@ async function getOrCreateUser(userData: { name?: string, phone?: string, email?
             name: name || 'Guest',
             email: email || `guest-${Date.now()}@modart.com`,
             phone: phone,
-            source: 'Manual',
+            source: source,
             segment: 'new',
             ordersCount: 0,
             totalSpent: 0,
@@ -88,11 +203,71 @@ router.post('/upload', upload.single('image'), (req, res) => {
 // ============ PRODUCTS ============
 router.get('/products', async (req, res) => {
     try {
-        const products = await prisma.product.findMany();
+        const products = await prisma.product.findMany({
+            orderBy: { name: 'asc' }
+        });
         res.json(products);
     } catch (error) {
         console.error('Error fetching products:', error);
         res.status(500).json({ error: 'Failed to fetch products' });
+    }
+});
+
+router.get('/products/pos-sorted', async (req, res) => {
+    try {
+        // 1. Fetch all products
+        const allProducts = await prisma.product.findMany();
+
+        // 2. Identify Manual Shortcuts (posPosition 1-4)
+        const shortcuts = allProducts
+            .filter(p => p.isShortcut && p.posPosition && p.posPosition <= 4)
+            .sort((a, b) => (a.posPosition || 0) - (b.posPosition || 0));
+
+        // 3. If shortcuts don't fill 4 slots, calculate Weekly Most Ordered
+        let prioritized: any[] = [...shortcuts];
+
+        if (prioritized.length < 4) {
+            const oneWeekAgo = new Date();
+            oneWeekAgo.setDate(oneWeekAgo.getDate() - 7);
+
+            // Fetch orders from last 7 days
+            const recentOrders = await prisma.order.findMany({
+                where: { createdAt: { gte: oneWeekAgo } },
+                select: { paidItems: true }
+            });
+
+            const productCounts: Record<string, number> = {};
+            recentOrders.forEach(order => {
+                try {
+                    const items = JSON.parse(order.paidItems || '[]');
+                    items.forEach((item: any) => {
+                        productCounts[item.id] = (productCounts[item.id] || 0) + (item.quantity || 0);
+                    });
+                } catch (e) { }
+            });
+
+            // Sort all products by frequency
+            const mostOrdered = allProducts
+                .filter(p => !shortcuts.some(s => s.id === p.id)) // Exclude already prioritized shortcuts
+                .map(p => ({ ...p, count: productCounts[p.id] || 0 }))
+                .sort((a, b) => b.count - a.count)
+                .slice(0, 4 - prioritized.length);
+
+            prioritized = [...prioritized, ...mostOrdered];
+        }
+
+        // 4. Alphabetical List (Excluding prioritized items)
+        const alphabetical = allProducts
+            .filter(p => !prioritized.some(pr => pr.id === p.id))
+            .sort((a, b) => a.name.localeCompare(b.name));
+
+        res.json({
+            prioritized: prioritized.map(({ count, ...p }: any) => p),
+            alphabetical
+        });
+    } catch (error) {
+        console.error('Error fetching sorted products:', error);
+        res.status(500).json({ error: 'Failed to fetch sorted products' });
     }
 });
 
@@ -336,7 +511,18 @@ router.post('/workshops/:id/register', async (req, res) => {
         // OR if contact details are provided, find/create customer
         if (!customerId) {
             if (userId && typeof userId === 'string') {
-                const customer = await prisma.customer.findUnique({ where: { id: userId } });
+                // Try as UUID
+                let customer = await prisma.customer.findUnique({ where: { id: userId } });
+
+                // If not found, try as email/username (User login)
+                if (!customer) {
+                    // Find User first to get email
+                    const user = await prisma.user.findUnique({ where: { username: userId } });
+                    if (user && user.email) {
+                        customer = await prisma.customer.findUnique({ where: { email: user.email } });
+                    }
+                }
+
                 if (customer) {
                     customerId = customer.id;
                 }
@@ -413,17 +599,85 @@ router.patch('/workshops/:id/registrations/:regId', async (req, res) => {
         const { id, regId } = req.params;
         const { attended, paid, paymentMethod } = req.body;
 
-        const registration = await prisma.workshopRegistration.update({
-            where: { id: parseInt(regId) },
-            data: {
-                attended,
-                paid,
-                paymentMethod
+        // Use transaction to ensure Order creation and Registration update happen together
+        const result = await prisma.$transaction(async (tx) => {
+            const registration = await tx.workshopRegistration.findUnique({
+                where: { id: parseInt(regId) },
+                include: { workshop: true }
+            });
+
+            if (!registration) throw new Error('Registration not found');
+
+            // 1. Update Registration
+            const updatedRegistration = await tx.workshopRegistration.update({
+                where: { id: parseInt(regId) },
+                data: {
+                    attended,
+                    paid,
+                    paymentMethod
+                }
+            });
+
+            // 2. If Payment is being marked as PAID (and wasn't before), create an Order record
+            // This ensures the revenue appears in Analytics
+            if (paid === true && registration.paid === false && registration.workshop) {
+                const amount = registration.workshop.price * registration.guestCount;
+
+                // Create Order Item JSON
+                const orderItem = [{
+                    id: registration.workshop.id,
+                    name: `Atölye: ${registration.workshop.title}`,
+                    price: registration.workshop.price,
+                    quantity: registration.guestCount,
+                    isWorkshop: true
+                }];
+
+                // Create Payment Record
+                const paymentRecord = [{
+                    amount: amount,
+                    method: paymentMethod || 'Nakit',
+                    timestamp: new Date().toISOString()
+                }];
+
+                await tx.order.create({
+                    data: {
+                        items: JSON.stringify(orderItem),
+                        paidItems: JSON.stringify(orderItem),
+                        total: amount,
+                        paidTotal: amount,
+                        status: 'tamamlandı',
+                        deliveryStatus: 'completed',
+                        customerId: registration.customerId,
+                        customerName: registration.userName,
+                        payments: JSON.stringify(paymentRecord),
+                        createdAt: new Date() // Use current time for the transaction
+                    }
+                });
+
+                // 3. Update Customer Stats
+                if (registration.customerId) {
+                    await tx.customer.update({
+                        where: { id: registration.customerId },
+                        data: {
+                            totalSpent: { increment: amount },
+                            ordersCount: { increment: 1 },
+                            lastVisit: new Date().toISOString()
+                        }
+                    });
+                }
             }
+
+            // Handle Reversal? (Optional - requirement didn't specify, but good practice)
+            // If paid goes from true to false, we might want to flag/void the order, 
+            // but finding the specific order might be hard without a link. 
+            // For now, we only handle the Positive flow as requested.
+
+            return updatedRegistration;
         });
 
-        res.json(registration);
+        res.json(result);
     } catch (error) {
+        console.error("Registration Update Error:", error);
         res.status(500).json({ error: 'Failed to update registration' });
     }
 });
@@ -449,7 +703,28 @@ router.delete('/workshops/:id/registrations/:regId', async (req, res) => {
 
 
 // ============ ANALYTICS ============
-// ============ ANALYTICS ============
+router.get('/analytics/z-reports', async (req, res) => {
+    try {
+        const reports = await prisma.zReport.findMany({
+            orderBy: { date: 'desc' },
+            take: 30 // Last 30 reports
+        });
+        res.json(reports);
+    } catch (e) {
+        res.status(500).json({ error: 'Failed to fetch Z-Reports' });
+    }
+});
+
+// Manual trigger for testing
+router.post('/analytics/z-reports/trigger', async (req, res) => {
+    try {
+        const { generateZReport } = await import('./cron');
+        await generateZReport();
+        res.json({ success: true });
+    } catch (e) {
+        res.status(500).json({ success: false, error: (e as Error).message });
+    }
+});
 router.get('/analytics/summary', async (req, res) => {
     try {
         const totalOrders = await prisma.order.count();
@@ -529,8 +804,70 @@ router.get('/analytics/summary', async (req, res) => {
             allTimeOrders: 0,
             topProducts: [],
             dailyStats: [],
-            paymentMethods: { cash: 0, credit: 0, debit: 0 } // Added paymentMethods to error response
+            paymentMethods: { cash: 0, credit: 0, debit: 0 }
         });
+    }
+});
+
+router.post('/analytics/recommendations', async (req, res) => {
+    try {
+        const { itemIds } = req.body;
+        if (!Array.isArray(itemIds) || itemIds.length === 0) {
+            // Return random suggestions if cart empty
+            const random = await prisma.product.findMany({ take: 5 });
+            return res.json(random);
+        }
+
+        // fetch categories of items in cart
+        const cartItems = await prisma.product.findMany({
+            where: { id: { in: itemIds } },
+            select: { category: true }
+        });
+
+        const liquidCategories = ['Kahve', 'Soğuk İçecekler', 'Çay', 'İçecek', 'Smoothie', 'Milkshake'];
+        const solidCategories = ['Tatlı', 'Sandviç', 'Pastane', 'Yiyecek', 'Atıştırmalık', 'Tost'];
+
+        let hasLiquid = false;
+        let hasSolid = false;
+
+        cartItems.forEach(item => {
+            if (liquidCategories.includes(item.category)) hasLiquid = true;
+            if (solidCategories.includes(item.category)) hasSolid = true;
+        });
+
+        let targetCategories: string[] = [];
+
+        if (hasLiquid && !hasSolid) {
+            targetCategories = solidCategories;
+        } else if (hasSolid && !hasLiquid) {
+            targetCategories = liquidCategories;
+        } else {
+            targetCategories = [...solidCategories, ...liquidCategories];
+        }
+
+        const recommendations = await prisma.product.findMany({
+            where: {
+                category: { in: targetCategories },
+                id: { notIn: itemIds }
+            }
+        });
+
+        const shuffled = recommendations.sort(() => 0.5 - Math.random()).slice(0, 5);
+
+        // Fallback if not enough
+        if (shuffled.length < 3) {
+            const extra = await prisma.product.findMany({
+                where: { id: { notIn: [...itemIds, ...shuffled.map(r => r.id)] } },
+                take: 5 - shuffled.length
+            });
+            res.json([...shuffled, ...extra]);
+        } else {
+            res.json(shuffled);
+        }
+
+    } catch (error) {
+        console.error('Recommendation Error:', error);
+        res.status(500).json([]);
     }
 });
 
@@ -604,6 +941,52 @@ router.post('/auth/register', async (req, res) => {
     }
 });
 
+// ============ CUSTOMER CATEGORIES ============
+router.get('/customer-categories', async (req, res) => {
+    try {
+        const categories = await prisma.customerCategory.findMany({
+            orderBy: { name: 'asc' }
+        });
+        res.json(categories);
+    } catch (error) {
+        res.status(500).json({ error: 'Failed to fetch customer categories' });
+    }
+});
+
+router.post('/customer-categories', async (req, res) => {
+    try {
+        const { name } = req.body;
+        const category = await prisma.customerCategory.create({ data: { name } });
+        res.json(category);
+    } catch (error) {
+        res.status(500).json({ error: 'Failed to create customer category' });
+    }
+});
+
+router.patch('/customer-categories/:id', async (req, res) => {
+    try {
+        const { id } = req.params;
+        const { name } = req.body;
+        const category = await prisma.customerCategory.update({
+            where: { id: parseInt(id) },
+            data: { name }
+        });
+        res.json(category);
+    } catch (error) {
+        res.status(500).json({ error: 'Failed to update customer category' });
+    }
+});
+
+router.delete('/customer-categories/:id', async (req, res) => {
+    try {
+        const id = parseInt(req.params.id);
+        await prisma.customerCategory.delete({ where: { id } });
+        res.json({ success: true });
+    } catch (error) {
+        res.status(500).json({ error: 'Failed to delete customer category' });
+    }
+});
+
 // ============ CUSTOMERS ============
 router.get('/customers', async (req, res) => {
     try {
@@ -616,7 +999,8 @@ router.get('/customers', async (req, res) => {
                     include: {
                         workshop: { select: { date: true, price: true, title: true } }
                     }
-                }
+                },
+                category: true
             }
         });
 
@@ -802,13 +1186,11 @@ router.post('/orders', async (req, res) => {
                 }
             }
 
-            // 3. Update Customer Stats if linked
+            // 3. Customer stats will be updated ONLY upon payment (Phase 7 requirement)
             if (customerId) {
                 await tx.customer.update({
                     where: { id: customerId },
                     data: {
-                        ordersCount: { increment: 1 },
-                        totalSpent: { increment: total },
                         lastVisit: new Date().toISOString()
                     }
                 });
@@ -938,6 +1320,21 @@ router.post('/orders/:id/pay-selected', async (req, res) => {
             }
         });
 
+        // Phase 7: Update Customer Stats upon payment
+        if (finalOrder.customerId) {
+            await prisma.customer.update({
+                where: { id: finalOrder.customerId },
+                data: {
+                    totalSpent: { increment: paymentAmount },
+                    // If this payment completes the order, we could increment ordersCount here or strictly once per order.
+                    // The requirement says "Orders... must be added to their profile only upon successful payment".
+                    // Let's increment ordersCount only when the order becomes 'tamamlandı'.
+                    ordersCount: isFullyPaid ? { increment: 1 } : undefined,
+                    lastVisit: new Date().toISOString()
+                }
+            });
+        }
+
         res.json(finalOrder);
 
     } catch (error) {
@@ -984,6 +1381,19 @@ router.post('/orders/:id/pay-all', async (req, res) => {
                 payments: JSON.stringify(payments)
             }
         });
+
+        // Phase 7: Update Customer Stats upon payment
+        if (updatedOrder.customerId) {
+            await prisma.customer.update({
+                where: { id: updatedOrder.customerId },
+                data: {
+                    totalSpent: { increment: amountToPay },
+                    ordersCount: { increment: 1 }, // pay-all always completes the order
+                    lastVisit: new Date().toISOString()
+                }
+            });
+        }
+
         res.json(updatedOrder);
     } catch (e) {
         console.error(e);

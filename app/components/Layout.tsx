@@ -1,14 +1,16 @@
 
-import React from 'react';
+import React, { useState } from 'react';
 import { Link, NavLink } from 'react-router';
 import { useCart } from '../context/CartContext';
 import { useAuth } from '../context/AuthContext';
 import { CartDrawer } from './CartDrawer';
+import { LoginModal } from './LoginModal';
 import { HiOutlineShoppingCart } from "react-icons/hi2";
 
 export function Layout({ children }: { children: React.ReactNode }) {
     const { cartCount, openCart } = useCart();
     const { user, logout } = useAuth();
+    const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
 
     return (
         <div className="min-h-screen flex flex-col bg-brand-cream font-sans text-text-main">
@@ -16,13 +18,11 @@ export function Layout({ children }: { children: React.ReactNode }) {
                 <div className="container mx-auto px-2 md:px-4 h-16 flex items-center justify-between gap-2">
                     {/* Logo */}
                     <Link to="/" className="flex-shrink-0 flex items-center gap-2 group">
-                        <div className="bg-white/50 p-1.5 rounded-lg group-hover:bg-white/80 transition-colors">
-                            <img
-                                src="/modart-black.png"
-                                alt="Modart Logo"
-                                className="h-8 md:h-12 w-auto object-contain mix-blend-multiply"
-                            />
-                        </div>
+                        <img
+                            src="/modart-black.png"
+                            alt="Modart Logo"
+                            className="h-10 md:h-14 w-auto object-contain transition-transform group-hover:scale-105"
+                        />
                     </Link>
 
                     {/* Mobile Navigation (Center) - Visible only on mobile */}
@@ -96,14 +96,12 @@ export function Layout({ children }: { children: React.ReactNode }) {
                                 Çıkış Yap ({user.name})
                             </button>
                         ) : (
-                            <NavLink
-                                to="/login"
-                                className={({ isActive }) =>
-                                    `text-sm font-medium transition-colors hover:text-brand-primary ${isActive ? 'text-brand-primary' : 'text-gray-600'}`
-                                }
+                            <button
+                                onClick={() => setIsLoginModalOpen(true)}
+                                className="text-sm font-medium text-gray-600 hover:text-brand-primary transition-colors"
                             >
                                 Giriş Yap
-                            </NavLink>
+                            </button>
                         )}
                     </nav>
 
@@ -125,6 +123,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
             </header>
 
             <CartDrawer />
+            <LoginModal isOpen={isLoginModalOpen} onClose={() => setIsLoginModalOpen(false)} onSuccess={() => setIsLoginModalOpen(false)} />
 
             <main className="flex-1 pt-20 px-4 container mx-auto pb-12">
                 {children}

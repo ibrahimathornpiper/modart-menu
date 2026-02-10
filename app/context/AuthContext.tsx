@@ -6,6 +6,7 @@ interface User {
     username: string;
     name?: string;
     email?: string;
+    phone?: string; // Added
     role: string;
     segment?: string;
     permissions?: any;
@@ -35,8 +36,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const [user, setUser] = useState<User | null>(null);
     const [token, setToken] = useState<string | null>(null);
 
-    // Load sessions from localStorage on mount
+    // Load sessions from localStorage on mount + Handle social login callback
     useEffect(() => {
+        // Check for token in URL (Social Login Redirect)
+        const params = new URLSearchParams(window.location.search);
+        const urlToken = params.get('token');
+        const urlUser = params.get('user');
+
+        if (urlToken && urlUser) {
+            try {
+                const userData = JSON.parse(decodeURIComponent(urlUser));
+                setToken(urlToken);
+                setUser(userData);
+                localStorage.setItem('token', urlToken);
+                localStorage.setItem('user', JSON.stringify(userData));
+                // Clear URL params
+                window.history.replaceState({}, document.title, window.location.pathname);
+            } catch (e) {
+                console.error('Failed to parse social user data:', e);
+            }
+        }
+
         // Load Admin Session
         const savedAdminToken = localStorage.getItem('admin_token');
         const savedAdminUser = localStorage.getItem('admin_user');
@@ -48,7 +68,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // Load Customer Session
         const savedToken = localStorage.getItem('token');
         const savedUser = localStorage.getItem('user');
-        if (savedToken && savedUser) {
+        if (savedToken && savedUser && !urlToken) {
             setToken(savedToken);
             setUser(JSON.parse(savedUser));
         }

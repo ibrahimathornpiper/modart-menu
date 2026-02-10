@@ -5,7 +5,7 @@ import { HiXMark, HiOutlineTrash, HiOutlineShoppingCart, HiOutlinePlus, HiOutlin
 import { useNavigate } from 'react-router';
 import { useTable } from '../context/TableContext';
 import { useAuth } from '../context/AuthContext';
-import { requestsAPI } from '../services/api';
+import { requestsAPI, analyticsAPI } from '../services/api';
 
 export function CartDrawer() {
     const { items, isCartOpen, closeCart, updateQuantity, removeFromCart, cartTotal, addToCart, clearCart } = useCart();
@@ -16,9 +16,10 @@ export function CartDrawer() {
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [showSuccess, setShowSuccess] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const [recommendations, setRecommendations] = useState<any[]>([]); // Moved state declaration
 
     // Handle escape key to close
-    React.useEffect(() => {
+    useEffect(() => {
         const handleEsc = (e: KeyboardEvent) => {
             if (e.key === 'Escape') closeCart();
         };
@@ -26,8 +27,32 @@ export function CartDrawer() {
         return () => window.removeEventListener('keydown', handleEsc);
     }, [closeCart]);
 
+    useEffect(() => {
+        if (items.length > 0) {
+            const itemIds = items.map(i => i.id);
+
+            // Fetch from API
+            analyticsAPI.getRecommendations(itemIds).then(recs => {
+                setRecommendations(recs);
+            }).catch(err => {
+                console.error("Failed to get recs", err);
+                setRecommendations(getRecommendedProducts(items)); // Fallback to random if API fails
+            });
+        } else {
+            setRecommendations([]);
+        }
+    }, [items.length]); // Optimize: only when item count changes? Or implies cart content change.
+
     const handleSubmitOrder = async () => {
         if (items.length === 0) return;
+
+        if (!user) {
+            if (confirm('Sipariş vermek için giriş yapmalısınız. Giriş sayfasına yönlendirilsin mi?')) {
+                navigate('/login');
+                closeCart();
+            }
+            return;
+        }
 
         if (!tableId) {
             setError('Lütfen bir masa seçin (QR kodu okutun veya URL\'ye ?tableId=1 ekleyin)');
@@ -57,9 +82,7 @@ export function CartDrawer() {
                 customerName: user?.username || `Misafir`
             };
 
-            console.log('[CartDrawer] Sending order:', payload);
             await requestsAPI.create(payload);
-            console.log('[CartDrawer] Order sent successfully');
 
             setShowSuccess(true);
             setTimeout(() => {
@@ -162,11 +185,11 @@ export function CartDrawer() {
                     </div>
 
                     {/* Recommendations (Inside Scroll) */}
-                    {items.length > 0 && (
+                    {items.length > 0 && recommendations.length > 0 && (
                         <div className="p-4 bg-brand-cream/30 border-t border-brand-secondary mb-2">
                             <h3 className="font-bold text-gray-800 text-sm mb-3">Şununla iyi gider ✨</h3>
                             <div className="flex gap-3 overflow-x-auto pb-2 no-scrollbar">
-                                {getRecommendedProducts(items).map(product => (
+                                {recommendations.map(product => (
                                     <div key={product.id} className="flex-shrink-0 w-32 bg-white rounded-xl shadow-sm border border-brand-secondary p-2 flex flex-col gap-2">
                                         <div className="aspect-square rounded-lg bg-gray-100 overflow-hidden relative group">
                                             <img src={product.image} alt={product.name} className="w-full h-full object-cover" />
@@ -242,10 +265,7 @@ export function CartDrawer() {
 }
 
 function getRecommendedProducts(cartItems: any[]) {
-    // Simple Recommendation Logic
-    // If cart has Food (Dessert/Pastry/Sandwich) -> Suggest Drinks (Coffee/Cold Drinks)
-    // If cart has Drinks -> Suggest Food
-
+    // Fallback recommendation logic
     const hasFood = cartItems.some((item: any) => ['Tatlı', 'Pastane', 'Sandviç'].includes(item.category));
     const hasDrink = cartItems.some((item: any) => ['Kahve', 'Soğuk İçecekler'].includes(item.category));
 
@@ -256,15 +276,12 @@ function getRecommendedProducts(cartItems: any[]) {
     } else if (hasDrink && !hasFood) {
         recommendedCategories = ['Tatlı', 'Pastane'];
     } else {
-        // Fallback: Mix
         recommendedCategories = ['Tatlı', 'Kahve'];
     }
 
     // Filter products from those categories that are NOT in cart
-    const recommendations = PRODUCTS.filter(p =>
+    return PRODUCTS.filter(p =>
         recommendedCategories.includes(p.category) &&
         !cartItems.find((i: any) => i.id === p.id)
-    ).sort(() => 0.5 - Math.random()).slice(0, 5); // Shuffle and take 5
-
-    return recommendations;
+    ).sort(() => 0.5 - Math.random()).slice(0, 5);
 }

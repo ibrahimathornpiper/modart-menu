@@ -82,7 +82,7 @@ export function ReservationModal({ isOpen, onClose, onConfirm, workshop }: Reser
                     <div>
                         <label className="block text-sm font-medium text-gray-700 mb-2">
                             Kişi Sayısı
-                            <span className="text-gray-400 font-normal ml-2 text-xs">(Maks. {maxGuests})</span>
+                            <span className="text-gray-400 font-normal ml-2 text-xs">(En fazla {maxGuests} kişi ekleyebilirsiniz)</span>
                         </label>
                         <div className="flex items-center gap-4">
                             <button
@@ -110,7 +110,7 @@ export function ReservationModal({ isOpen, onClose, onConfirm, workshop }: Reser
                     {/* Guest Names */}
                     <div className="space-y-3">
                         <label className="block text-sm font-medium text-gray-700">
-                            Katılımcı İsimleri
+                            Katılımcı İsimleri <span className="text-gray-400 font-normal text-xs">(Opsiyonel)</span>
                         </label>
                         {guestNames.map((name, index) => (
                             <div key={index} className="relative group">
@@ -119,7 +119,6 @@ export function ReservationModal({ isOpen, onClose, onConfirm, workshop }: Reser
                                 </div>
                                 <input
                                     type="text"
-                                    required
                                     placeholder={`${index + 1}. Katılımcı Adı Soyadı`}
                                     value={name}
                                     onChange={(e) => handleNameChange(index, e.target.value)}
@@ -143,7 +142,6 @@ export function ReservationModal({ isOpen, onClose, onConfirm, workshop }: Reser
 
                     <button
                         type="submit"
-                        disabled={!isValid}
                         className="w-full py-3.5 bg-brand-primary text-white rounded-xl font-bold shadow-lg shadow-brand-primary/20 hover:bg-brand-primary/90 hover:shadow-brand-primary/30 active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed disabled:transform-none transition-all"
                     >
                         Rezervasyonu Onayla

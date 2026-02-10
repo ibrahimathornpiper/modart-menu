@@ -65,7 +65,10 @@ export default function POSPage() {
     const [tableToClose, setTableToClose] = useState<number | null>(null);
     const [showCloseTableModal, setShowCloseTableModal] = useState(false);
     const [closeTableModalMode, setCloseTableModalMode] = useState<'confirm_close' | 'payment_success'>('confirm_close');
+    const [prioritizedProducts, setPrioritizedProducts] = useState<Product[]>([]);
+    const [alphabeticalProducts, setAlphabeticalProducts] = useState<Product[]>([]);
     const [products, setProducts] = useState<Product[]>([]);
+    const [searchTerm, setSearchTerm] = useState("");
     const [selectedTableId, setSelectedTableId] = useState<number | null>(null);
     const [showProductSelector, setShowProductSelector] = useState(false);
     const [loading, setLoading] = useState(true);
@@ -156,7 +159,13 @@ export default function POSPage() {
 
             addLog(`Fetched: T=${tablesData.length}, P=${productsData.length}, O=${ordersData.length}`);
 
-            setProducts(productsData);
+            addLog(`Fetched: T=${tablesData.length}, P_Total=${productsData.length}, O=${ordersData.length}`);
+
+            // NEW: Fetch POS Sorted Products
+            const sortedResp = await productsAPI.getPosSorted();
+            setPrioritizedProducts(sortedResp.prioritized);
+            setAlphabeticalProducts(sortedResp.alphabetical);
+            setProducts([...sortedResp.prioritized, ...sortedResp.alphabetical]); // Keep 'products' for search/compatibility
 
             // Calculate Daily Stats via Backend API (Single Source of Truth)
             try {
@@ -1444,7 +1453,8 @@ export default function POSPage() {
                             {showProductSelector && (
                                 <div className="absolute inset-x-0 bottom-0 top-20 bg-white rounded-t-2xl shadow-2xl z-20 flex flex-col animate-in slide-in-from-bottom duration-300">
                                     <div className="p-4 border-b border-gray-100 flex items-center justify-between bg-gray-50/50">
-                                        <div className="flex items-center gap-4">
+                                        <div className="flex items-center gap-4 flex-1">
+                                            <h3 className="font-bold text-lg whitespace-nowrap">Ürün Seç</h3>
                                             <label className="flex items-center gap-2 cursor-pointer select-none bg-indigo-50 px-3 py-1.5 rounded-lg border border-indigo-100 hover:bg-indigo-100 transition-colors">
                                                 <input
                                                     type="checkbox"
@@ -1454,24 +1464,67 @@ export default function POSPage() {
                                                 />
                                                 <span className="text-sm font-bold text-indigo-700">İkram</span>
                                             </label>
-                                            <h3 className="font-bold text-lg">Ürün Seç</h3>
+                                            <div className="relative flex-1 max-w-xs">
+                                                <HiOutlineListBullet className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                                                <input
+                                                    type="text"
+                                                    placeholder="Ürün ara..."
+                                                    value={searchTerm}
+                                                    onChange={(e) => setSearchTerm(e.target.value)}
+                                                    className="w-full pl-9 pr-4 py-1.5 bg-white border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-brand-primary outline-none"
+                                                />
+                                            </div>
                                         </div>
-                                        <button onClick={() => { setShowProductSelector(false); setIsComplimentaryMode(false); }} className="p-2 bg-gray-100 rounded-full hover:bg-gray-200 transition-colors">
+                                        <button onClick={() => { setShowProductSelector(false); setIsComplimentaryMode(false); setSearchTerm(""); }} className="p-2 bg-gray-100 rounded-full hover:bg-gray-200 transition-colors ml-2">
                                             <HiXMark className="w-5 h-5" />
                                         </button>
                                     </div>
-                                    <div className="flex-1 overflow-y-auto p-4 grid grid-cols-2 gap-3">
-                                        {products.map(product => (
-                                            <button
-                                                key={product.id}
-                                                onClick={() => addItemToTable(product)}
-                                                className="p-3 border border-gray-200 rounded-xl hover:border-brand-primary hover:bg-brand-primary/5 text-left transition-colors flex flex-col gap-1"
-                                            >
-                                                <span className="font-bold text-gray-900">{product.name}</span>
-                                                <span className="text-sm text-gray-500">{product.category}</span>
-                                                <span className="text-brand-primary font-bold mt-auto">₺{product.price}</span>
-                                            </button>
-                                        ))}
+                                    <div className="flex-1 overflow-y-auto p-4 space-y-6">
+                                        {/* Prioritized Section */}
+                                        {prioritizedProducts.length > 0 && (
+                                            <div>
+                                                <h4 className="text-[10px] font-black text-brand-primary uppercase tracking-widest mb-3 flex items-center gap-1.5 opacity-70">
+                                                    <div className="w-1.5 h-1.5 rounded-full bg-brand-primary animate-pulse" />
+                                                    Sık Kullanılanlar / Popüler
+                                                </h4>
+                                                <div className="grid grid-cols-2 gap-3">
+                                                    {prioritizedProducts.map(product => (
+                                                        <button
+                                                            key={product.id}
+                                                            onClick={() => {
+                                                                addItemToTable(product);
+                                                                setShowProductSelector(false);
+                                                            }}
+                                                            className="p-3 bg-brand-primary/5 border-2 border-brand-primary/20 rounded-xl hover:border-brand-primary hover:bg-brand-primary/10 text-left transition-all group"
+                                                        >
+                                                            <div className="font-bold text-gray-900 group-hover:text-brand-primary transition-colors">{product.name}</div>
+                                                            <div className="text-brand-primary font-black mt-1 text-sm">₺{product.price}</div>
+                                                        </button>
+                                                    ))}
+                                                </div>
+                                            </div>
+                                        )}
+
+                                        <div className="h-px bg-gray-100" />
+
+                                        {/* All Products Section */}
+                                        <div>
+                                            <h4 className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-3">Tüm Ürünler</h4>
+                                            <div className="grid grid-cols-2 gap-3">
+                                                {alphabeticalProducts
+                                                    .filter(p => p.name.toLowerCase().includes(searchTerm.toLowerCase()) || p.category.toLowerCase().includes(searchTerm.toLowerCase()))
+                                                    .map(product => (
+                                                        <button
+                                                            key={product.id}
+                                                            onClick={() => addItemToTable(product)}
+                                                            className="p-3 border border-gray-200 rounded-xl hover:border-brand-primary hover:bg-brand-primary/5 text-left transition-colors flex flex-col gap-1"
+                                                        >
+                                                            <span className="font-bold text-gray-900 text-sm">{product.name}</span>
+                                                            <span className="text-brand-primary font-bold mt-auto text-xs">₺{product.price}</span>
+                                                        </button>
+                                                    ))}
+                                            </div>
+                                        </div>
                                     </div>
                                 </div>
                             )}

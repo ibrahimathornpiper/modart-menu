@@ -171,7 +171,40 @@ export default function Home() {
           <div className="relative shrink-0">
             <select
               value={selectedCategory}
-              onChange={(e) => setSelectedCategory(e.target.value)}
+              onChange={(e) => {
+                const category = e.target.value;
+                setSelectedCategory(category);
+                // Scroll to category if in 'Tümü' mode (or if we switch to 'Tümü' and want to find it, but logic implies we stay in 'Tümü' mostly for scrolling)
+                // Actually, requirements say: "When a specific category is selected, the page should scroll (anchor) down to that specific category header."
+                // This implies we show ALL categories but jump to one.
+                // So let's keep selectedCategory as 'Tümü' mostly? 
+                // Wait, if I select 'Dessert', should it filter to ONLY Dessert or Show All and Scroll to Dessert?
+                // Request: "The Food Menu should display all products. When a specific category is selected, the page should scroll (anchor) down to that specific category header."
+                // This clearly means: Display Mode = ALL. Selection = SCROLL.
+
+                if (category !== 'Tümü') {
+                  // We must force mode to 'Tümü' to show all, then scroll.
+                  // But if selectedCategory is state, how do we differentiate filter vs scroll?
+                  // Let's assume we ALWAYS show all (selectedCategory remains 'Tümü' visually?)
+                  // Or we change design. 
+                  // Let's implement: Set 'Tümü', then scroll.
+                  setSelectedCategory('Tümü');
+                  setTimeout(() => {
+                    const element = document.getElementById(`category-${category}`);
+                    if (element) {
+                      const offset = 180; // Header + Sticky Nav offset
+                      const elementPosition = element.getBoundingClientRect().top;
+                      const offsetPosition = elementPosition + window.pageYOffset - offset;
+                      window.scrollTo({
+                        top: offsetPosition,
+                        behavior: "smooth"
+                      });
+                    }
+                  }, 100);
+                } else {
+                  window.scrollTo({ top: 0, behavior: "smooth" });
+                }
+              }}
               className="appearance-none bg-white text-gray-700 py-2.5 pl-4 pr-10 rounded-xl border border-brand-secondary focus:outline-none focus:ring-2 focus:ring-brand-primary/20 focus:border-brand-primary text-sm font-medium cursor-pointer shadow-sm hover:border-brand-primary/50 transition-colors"
             >
               {categories.map(category => (
@@ -198,26 +231,67 @@ export default function Home() {
 
       </div>
 
-      <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 md:gap-8">
-        {filteredProducts.map(product => (
-          <ProductCard
-            key={product.id}
-            id={product.id}
-            name={product.name}
-            description={product.description || ''}
-            price={product.discountedPrice || product.price}
-            originalPrice={product.originalPrice}
-            category={product.category}
-            image={product.image}
-            rating={product.rating}
-            reviews={product.reviews}
-            calories={product.calories}
-            prepTime={product.prepTime}
-            isOutOfStock={product.isOutOfStock}
-            availableStock={product.availableStock} // Added
-            onOpenModal={() => handleOpenModal(product)}
-          />
-        ))}
+      {/* Category Sections */}
+      <div className="space-y-12">
+        {selectedCategory === 'Tümü' ? (
+          // Render all categories
+          categories.filter(c => c !== 'Tümü').map(category => {
+            const categoryProducts = filteredProducts.filter(p => p.category === category);
+            if (categoryProducts.length === 0) return null;
+
+            return (
+              <div key={category} id={`category-${category}`} className="scroll-mt-32">
+                <h2 className="text-xl font-bold text-gray-800 mb-4 px-2 border-l-4 border-brand-primary">
+                  {category}
+                </h2>
+                <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 md:gap-8">
+                  {categoryProducts.map(product => (
+                    <ProductCard
+                      key={product.id}
+                      id={product.id}
+                      name={product.name}
+                      description={product.description || ''}
+                      price={product.discountedPrice || product.price}
+                      originalPrice={product.originalPrice}
+                      category={product.category}
+                      image={product.image}
+                      rating={product.rating}
+                      reviews={product.reviews}
+                      calories={product.calories}
+                      prepTime={product.prepTime}
+                      isOutOfStock={product.isOutOfStock}
+                      availableStock={product.availableStock}
+                      onOpenModal={() => handleOpenModal(product)}
+                    />
+                  ))}
+                </div>
+              </div>
+            );
+          })
+        ) : (
+          // Render specific category
+          <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 md:gap-8">
+            {filteredProducts.map(product => (
+              <ProductCard
+                key={product.id}
+                id={product.id}
+                name={product.name}
+                description={product.description || ''}
+                price={product.discountedPrice || product.price}
+                originalPrice={product.originalPrice}
+                category={product.category}
+                image={product.image}
+                rating={product.rating}
+                reviews={product.reviews}
+                calories={product.calories}
+                prepTime={product.prepTime}
+                isOutOfStock={product.isOutOfStock}
+                availableStock={product.availableStock}
+                onOpenModal={() => handleOpenModal(product)}
+              />
+            ))}
+          </div>
+        )}
       </div>
 
       {filteredProducts.length === 0 && (

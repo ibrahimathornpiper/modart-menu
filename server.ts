@@ -2,11 +2,19 @@ import express from 'express';
 import dotenv from 'dotenv';
 import cors from 'cors';
 import path from 'path';
-import router from './routes'; // Ensure path is correct
+import passport from 'passport';
 
 dotenv.config();
+
+// Important: Import router AFTER dotenv.config() so routes can access process.env
+import router from './routes';
+import { initScheduler } from './cron';
+
+// Initialize Cron Jobs
+initScheduler();
+
 const app = express();
-const PORT = process.env.PORT || 2804;
+const PORT = process.env.BACKEND_PORT || process.env.PORT || 2804;
 
 app.use(cors({
   origin: true, // Reflect request origin
@@ -16,6 +24,7 @@ app.use(cors({
 }));
 app.set('trust proxy', 1); // Trust first proxy (Apache/Nginx)
 app.use(express.json());
+app.use(passport.initialize());
 // Log all requests
 app.use((req, res, next) => {
   console.log(`[BACKEND] ${req.method} ${req.url}`);

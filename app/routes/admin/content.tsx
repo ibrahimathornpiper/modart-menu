@@ -1169,11 +1169,29 @@ export default function ContentPage() {
                                         return matchesSearch && matchesCategory && matchesDate && matchesStatus && matchesCondition;
                                     });
 
-                                    // Sort Logic: Date Descending (Newest first)
+                                    // Sort Logic: Future (Ascending), Past (Descending)
                                     const sortedWorkshops = [...filteredWorkshops].sort((a, b) => {
-                                        const aTime = a.date instanceof Date ? a.date.getTime() : new Date(a.date).getTime();
-                                        const bTime = b.date instanceof Date ? b.date.getTime() : new Date(b.date).getTime();
-                                        return bTime - aTime;
+                                        const dateA = new Date(a.date);
+                                        const dateB = new Date(b.date);
+
+                                        // Handle invalid dates
+                                        if (isNaN(dateA.getTime())) return 1;
+                                        if (isNaN(dateB.getTime())) return -1;
+
+                                        const timeA = dateA.getTime();
+                                        const timeB = dateB.getTime();
+
+                                        const isAFuture = timeA >= today.getTime(); // 'today' is already defined above in the component as start of day
+                                        const isBFuture = timeB >= today.getTime();
+
+                                        if (isAFuture && !isBFuture) return -1; // Future comes first
+                                        if (!isAFuture && isBFuture) return 1;  // Past comes last
+
+                                        if (isAFuture) {
+                                            return timeA - timeB; // Future: Ascending
+                                        } else {
+                                            return timeB - timeA; // Past: Descending
+                                        }
                                     });
 
                                     if (sortedWorkshops.length === 0) {
@@ -1324,6 +1342,19 @@ export default function ContentPage() {
                             </div>
                             <div className="text-sm text-gray-500">Geçmiş Atölye</div>
                         </div>
+                        <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm">
+                            <div className="text-2xl font-bold text-brand-primary">
+                                ₺{workshops.reduce((acc, w) => {
+                                    // Calculate estimated revenue for Monthly and Special workshops
+                                    // Or simply all revenue if price and enrolled count exists
+                                    if (w.price && w.enrolled) {
+                                        return acc + (w.price * w.enrolled);
+                                    }
+                                    return acc;
+                                }, 0).toLocaleString('tr-TR')}
+                            </div>
+                            <div className="text-sm text-gray-500">Tahmini Ciro</div>
+                        </div>
                     </div>
                 </div>
             )
@@ -1374,8 +1405,10 @@ export default function ContentPage() {
                                         <input
                                             type="number"
                                             required
+                                            step="50"
                                             className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-primary/50"
                                             value={newItem.price}
+                                            onFocus={() => newItem.price === '0' && setNewItem({ ...newItem, price: '' })}
                                             onChange={e => setNewItem({ ...newItem, price: e.target.value })}
                                         />
                                     </div>
@@ -1570,8 +1603,10 @@ export default function ContentPage() {
                                         <input
                                             type="number"
                                             required
+                                            step="50"
                                             className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-primary/50"
                                             value={editingItem.price}
+                                            onFocus={() => editingItem.price === '0' && setEditingItem({ ...editingItem, price: '' })}
                                             onChange={e => setEditingItem({ ...editingItem, price: e.target.value })}
                                         />
                                     </div>
@@ -1829,8 +1864,10 @@ export default function ContentPage() {
                                                 <input
                                                     type="number"
                                                     required
+                                                    step="50"
                                                     className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-primary/50"
                                                     value={newWorkshop.price}
+                                                    onFocus={() => newWorkshop.price === '0' && setNewWorkshop({ ...newWorkshop, price: '' })}
                                                     onChange={e => setNewWorkshop({ ...newWorkshop, price: e.target.value })}
                                                 />
                                             </div>
@@ -1940,16 +1977,13 @@ export default function ContentPage() {
                                                                         <HiOutlinePhone className="w-3 h-3" />
                                                                         {reg.phone || '-'}
                                                                     </div>
-                                                                    <div className="text-[11px] text-gray-500 flex items-center gap-1">
-                                                                        <HiOutlineEnvelope className="w-3 h-3" />
-                                                                        {reg.email || '-'}
-                                                                    </div>
+
                                                                 </div>
                                                             </div>
                                                         </div>
                                                         <div className="flex items-center gap-6 mr-4">
                                                             {/* Attendance Checkbox */}
-                                                            <label className="flex items-center gap-2 cursor-pointer group/chk">
+                                                            <label className="flex items-center gap-2 cursor-pointer group/chk shrink-0">
                                                                 <div className={`w-5 h-5 rounded border flex items-center justify-center transition-colors ${reg.attended ? 'bg-green-500 border-green-500 text-white' : 'border-gray-300 bg-white group-hover/chk:border-green-400'}`}>
                                                                     {reg.attended && <HiOutlineCheck className="w-3.5 h-3.5" />}
                                                                 </div>
@@ -1959,11 +1993,11 @@ export default function ContentPage() {
                                                                     checked={!!reg.attended}
                                                                     onChange={(e) => handleRegistrationUpdate(reg.id, 'attended', e.target.checked)}
                                                                 />
-                                                                <span className={`text-sm font-medium ${reg.attended ? 'text-green-700' : 'text-gray-500'}`}>Katıldı</span>
+                                                                <span className={`text-sm font-medium whitespace-nowrap ${reg.attended ? 'text-green-700' : 'text-gray-500'}`}>Katıldı</span>
                                                             </label>
 
-                                                            {/* Paid Checkbox */}
-                                                            <label className="flex items-center gap-2 cursor-pointer group/chk">
+                                                            {/* Paid Checkbox - Temporarily Hidden
+                                                            <label className="flex items-center gap-2 cursor-pointer group/chk shrink-0">
                                                                 <div className={`w-5 h-5 rounded border flex items-center justify-center transition-colors ${reg.paid ? 'bg-blue-500 border-blue-500 text-white' : 'border-gray-300 bg-white group-hover/chk:border-blue-400'}`}>
                                                                     {reg.paid && <HiOutlineCheck className="w-3.5 h-3.5" />}
                                                                 </div>
@@ -1973,8 +2007,9 @@ export default function ContentPage() {
                                                                     checked={!!reg.paid}
                                                                     onChange={(e) => handleRegistrationUpdate(reg.id, 'paid', e.target.checked)}
                                                                 />
-                                                                <span className={`text-sm font-medium ${reg.paid ? 'text-blue-700' : 'text-gray-500'}`}>Ödedi</span>
+                                                                <span className={`text-sm font-medium whitespace-nowrap ${reg.paid ? 'text-blue-700' : 'text-gray-500'}`}>Ödedi</span>
                                                             </label>
+                                                            */}
                                                         </div>
 
                                                         <div className="text-xs font-bold text-brand-primary bg-brand-primary/5 px-2 py-1 rounded">

@@ -1,6 +1,8 @@
-import React, { createContext, useContext, useState, type ReactNode, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect } from 'react';
+import type { ReactNode } from 'react';
 import { HiCheckCircle } from "react-icons/hi2";
 
+// React 19 / Vite synchronization comment
 type ToastType = 'success' | 'error' | 'info';
 
 interface Toast {

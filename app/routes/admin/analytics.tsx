@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { HiOutlineTrash, HiOutlineCalendarDays, HiOutlineArrowPath } from 'react-icons/hi2';
-import { ordersAPI, campaignsAPI, analyticsAPI, type Order } from '../../services/api';
+import { ordersAPI, campaignsAPI, analyticsAPI, customersAPI, type Order, type Customer } from '../../services/api';
 
 type PeriodType = 'today' | 'week' | 'month' | '6months' | 'year' | 'all';
 
@@ -16,6 +16,7 @@ const PERIOD_OPTIONS: { value: PeriodType; label: string }[] = [
 export default function AnalyticsPage() {
     const [orders, setOrders] = useState<Order[]>([]);
     const [campaigns, setCampaigns] = useState<any[]>([]);
+    const [customers, setCustomers] = useState<any[]>([]);
     const [loading, setLoading] = useState(true);
     const [isResetting, setIsResetting] = useState(false);
     const [selectedPeriod, setSelectedPeriod] = useState<PeriodType>('month');
@@ -28,12 +29,14 @@ export default function AnalyticsPage() {
 
     const loadData = async () => {
         try {
-            const [ordersData, campaignsData] = await Promise.all([
+            const [ordersData, campaignsData, customersData] = await Promise.all([
                 ordersAPI.getAll(),
-                campaignsAPI.getAll().catch(() => [])
+                campaignsAPI.getAll().catch(() => []),
+                customersAPI.getAll().catch(() => [])
             ]);
             setOrders(ordersData);
             setCampaigns(campaignsData);
+            setCustomers(customersData);
         } catch (error) {
             console.error('Failed to load analytics:', error);
         } finally {
@@ -192,6 +195,16 @@ export default function AnalyticsPage() {
             } catch (e) { }
         });
 
+        // 8. Calculate Acquisition Source Stats
+        const sourceCounts: Record<string, number> = {};
+        customers.forEach(c => {
+            const source = c.source || 'Manual';
+            sourceCounts[source] = (sourceCounts[source] || 0) + 1;
+        });
+        const acquisitionStats = Object.entries(sourceCounts)
+            .map(([name, count]) => ({ name, count }))
+            .sort((a, b) => b.count - a.count);
+
         return {
             dailyStats,
             totalOrders,
@@ -201,9 +214,10 @@ export default function AnalyticsPage() {
             takeawayCount,
             takeawayRevenue,
             paymentMethods,
-            complimentaryCount
+            complimentaryCount,
+            acquisitionStats
         };
-    }, [orders, selectedPeriod]);
+    }, [orders, selectedPeriod, customers]);
 
     if (loading) {
         return (
@@ -420,6 +434,30 @@ export default function AnalyticsPage() {
                                 <div className="text-[10px] text-gray-400 uppercase mb-1">BANKA K.</div>
                                 <div className="text-lg text-gray-800">₺{processedData.paymentMethods.debit.toLocaleString('tr-TR', { maximumFractionDigits: 0 })}</div>
                             </div>
+                        </div>
+                    </div>
+                </div>
+
+                {/* Acquisition Source Card */}
+                <div className="lg:col-span-4">
+                    <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100">
+                        <div className="flex items-center gap-3 mb-6">
+                            <div className="w-10 h-10 bg-indigo-50 rounded-xl flex items-center justify-center">
+                                <span className="text-xl">📢</span>
+                            </div>
+                            <div>
+                                <h3 className="font-bold text-lg text-gray-800 uppercase">EDİNİM KAYNAKLARI</h3>
+                                <p className="text-gray-500 text-xs">Müşterilerin sizi bulduğu kanallar</p>
+                            </div>
+                        </div>
+                        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
+                            {processedData.acquisitionStats.map((stat, idx) => (
+                                <div key={idx} className="p-4 bg-gray-50 rounded-xl border border-gray-100 text-center">
+                                    <div className="text-[10px] text-gray-400 font-bold uppercase mb-1">{stat.name}</div>
+                                    <div className="text-xl font-bold text-gray-900">{stat.count}</div>
+                                    <div className="text-[10px] text-gray-500 mt-1">Müşteri</div>
+                                </div>
+                            ))}
                         </div>
                     </div>
                 </div>

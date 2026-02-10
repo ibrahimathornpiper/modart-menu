@@ -1,6 +1,6 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
-import { HiOutlineCheckCircle, HiOutlineFunnel, HiOutlineMagnifyingGlass, HiOutlineCalendarDays } from "react-icons/hi2";
+import { HiOutlineCheckCircle, HiOutlineFunnel, HiOutlineMagnifyingGlass, HiOutlineCalendarDays, HiOutlineExclamationCircle } from "react-icons/hi2";
 import { Layout } from '../components/Layout';
 import { WorkshopCard } from '../components/WorkshopCard';
 import { LoginModal } from '../components/LoginModal';
@@ -27,47 +27,27 @@ export default function Workshops() {
     const [selectedWorkshop, setSelectedWorkshop] = useState<DisplayWorkshop | null>(null);
     const [successMessage, setSuccessMessage] = useState<string | null>(null);
     const [filter, setFilter] = useState<FilterOption>('available');
-    const [activeTab, setActiveTab] = useState<TabType>('monthly');
+    const [errorMessage, setErrorMessage] = useState<string | null>(null);
+    const [viewMode, setViewMode] = useState<'default' | 'monthly' | 'special' | 'past'>('default');
     const [searchQuery, setSearchQuery] = useState('');
     const [searchDate, setSearchDate] = useState('');
 
-    // Filter workshops based on tab, search, and filter
     const filteredWorkshops = useMemo(() => {
-        const now = new Date();
-        const currentMonth = now.getMonth();
-        const currentYear = now.getFullYear();
-
         let result = workshops;
 
-        // Date filter - DO THIS FIRST to override context if needed
-        if (searchDate) {
-            result = result.filter(w => {
-                const d = new Date(w.date);
-                const workshopDateStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-                return workshopDateStr === searchDate;
-            });
-            // If date search is active, we skip the tab-based month filter
+        // View Mode Filtering
+        if (viewMode === 'monthly') {
+            result = result.filter(w => (w.type === 'monthly' || w.type === 'workshop') && !w.isExpired);
+        } else if (viewMode === 'special') {
+            result = result.filter(w => w.type === 'special' && !w.isExpired);
+        } else if (viewMode === 'past') {
+            result = result.filter(w => w.isExpired);
         } else {
-            // Filter by type (tab)
-            result = result.filter(w => {
-                const workshopType = w.type || 'workshop';
-                if (activeTab === 'monthly') {
-                    return workshopType === 'monthly' || workshopType === 'workshop';
-                } else {
-                    return workshopType === 'special';
-                }
-            });
-
-            // For monthly tab, filter by current month
-            if (activeTab === 'monthly') {
-                result = result.filter(w => {
-                    const workshopDate = new Date(w.date);
-                    return workshopDate.getMonth() === currentMonth && workshopDate.getFullYear() === currentYear;
-                });
-            }
+            // Default: Mix of Monthly and Upcoming Special (No past)
+            result = result.filter(w => !w.isExpired);
         }
 
-        // Search filter
+        // Search Filter
         if (searchQuery.trim()) {
             const query = searchQuery.toLowerCase();
             result = result.filter(w =>
@@ -76,34 +56,34 @@ export default function Workshops() {
             );
         }
 
-        // Status filter
-        // If searching by date, we show all statuses by default unless specifically requested otherwise
-        const activeFilter = searchDate && filter === 'available' ? 'all' : filter;
-
-        switch (activeFilter) {
-            case 'upcoming':
-                result = result.filter(w => !w.isExpired);
-                break;
-            case 'past':
-                result = result.filter(w => w.isExpired);
-                break;
-            case 'full':
-                result = result.filter(w => w.filled >= w.capacity);
-                break;
-            case 'available':
-                result = result.filter(w => !w.isExpired && w.filled < w.capacity);
-                break;
-            case 'all':
-            default:
-                // No additional filtering
-                break;
+        // Date Filter
+        if (searchDate) {
+            result = result.filter(w => {
+                const d = new Date(w.date);
+                const workshopDateStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+                return workshopDateStr === searchDate;
+            });
         }
 
-        // Sort by date (nearest first)
-        result = result.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+        result = result.sort((a, b) => {
+            const dateA = new Date(a.date);
+            const dateB = new Date(b.date);
+
+            if (isNaN(dateA.getTime())) return 1;
+            if (isNaN(dateB.getTime())) return -1;
+
+            const timeA = dateA.getTime();
+            const timeB = dateB.getTime();
+
+            // Sort: Nearest Upcoming First (Ascending), Past (Descending)
+            if (viewMode === 'past') {
+                return timeB - timeA; // Descending for past
+            }
+            return timeA - timeB; // Ascending for upcoming
+        });
 
         return result;
-    }, [workshops, filter, activeTab, searchQuery, searchDate]);
+    }, [workshops, viewMode, searchQuery, searchDate]);
 
     useEffect(() => {
         loadWorkshops();
@@ -144,12 +124,17 @@ export default function Workshops() {
     const handleReservationConfirm = async (guestCount: number, guestNames: string[]) => {
         if (!selectedWorkshop || !user) return;
 
+        // Filter out empty names
+        const validGuestNames = guestNames.filter(name => name.trim().length > 0);
+
         try {
             await workshopsAPI.register(selectedWorkshop.id, {
                 userId: user.username,
-                userName: user.username,
+                userName: user.name || user.username,
+                email: user.email, // Added for CRM sync
+                phone: user.phone, // Added for CRM sync
                 guestCount,
-                guestNames
+                guestNames: validGuestNames
             });
 
             setIsReservationModalOpen(false);
@@ -160,7 +145,8 @@ export default function Workshops() {
             // Reload workshops to update filled count
             await loadWorkshops();
         } catch (error) {
-            alert('Rezervasyon yapılamadı: ' + (error as Error).message);
+            setErrorMessage('Rezervasyon yapılamadı: ' + (error as Error).message);
+            setTimeout(() => setErrorMessage(null), 5000);
         }
     };
 
@@ -182,11 +168,19 @@ export default function Workshops() {
 
     return (
         <Layout>
-            {/* Toast Notification */}
+            {/* Toast Notification - Success */}
             {successMessage && (
                 <div className="fixed top-20 right-4 z-[80] bg-green-500 text-white px-6 py-3 rounded-xl shadow-lg shadow-green-500/20 animate-in slide-in-from-right duration-300 flex items-center gap-2">
                     <HiOutlineCheckCircle className="w-5 h-5" />
                     {successMessage}
+                </div>
+            )}
+
+            {/* Toast Notification - Error */}
+            {errorMessage && (
+                <div className="fixed top-36 right-4 z-[80] bg-red-500 text-white px-6 py-3 rounded-xl shadow-lg shadow-red-500/20 animate-in slide-in-from-right duration-300 flex items-center gap-2">
+                    <HiOutlineExclamationCircle className="w-5 h-5" />
+                    {errorMessage}
                 </div>
             )}
 
@@ -200,25 +194,43 @@ export default function Workshops() {
             </div>
 
             {/* Tab Navigation */}
-            <div className="flex justify-center mb-6">
+            <div className="flex justify-center mb-6 overflow-x-auto">
                 <div className="inline-flex bg-gray-100 rounded-xl p-1">
                     <button
-                        onClick={() => setActiveTab('monthly')}
-                        className={`px-6 py-2.5 rounded-lg text-sm font-semibold transition-all duration-200 ${activeTab === 'monthly'
+                        onClick={() => setViewMode('default')}
+                        className={`px-4 md:px-6 py-2.5 rounded-lg text-sm font-semibold transition-all duration-200 whitespace-nowrap ${viewMode === 'default'
                             ? 'bg-brand-primary text-white shadow-md'
                             : 'text-gray-600 hover:text-brand-primary'
                             }`}
                     >
-                        Aylık Atölyelerimiz
+                        Tümü
                     </button>
                     <button
-                        onClick={() => setActiveTab('special')}
-                        className={`px-6 py-2.5 rounded-lg text-sm font-semibold transition-all duration-200 ${activeTab === 'special'
+                        onClick={() => setViewMode('monthly')}
+                        className={`px-4 md:px-6 py-2.5 rounded-lg text-sm font-semibold transition-all duration-200 whitespace-nowrap ${viewMode === 'monthly'
                             ? 'bg-brand-primary text-white shadow-md'
                             : 'text-gray-600 hover:text-brand-primary'
                             }`}
                     >
-                        Özel Etkinliklerimiz
+                        Aylık Atölyeler
+                    </button>
+                    <button
+                        onClick={() => setViewMode('special')}
+                        className={`px-4 md:px-6 py-2.5 rounded-lg text-sm font-semibold transition-all duration-200 whitespace-nowrap ${viewMode === 'special'
+                            ? 'bg-brand-primary text-white shadow-md'
+                            : 'text-gray-600 hover:text-brand-primary'
+                            }`}
+                    >
+                        Özel Etkinlikler
+                    </button>
+                    <button
+                        onClick={() => setViewMode('past')}
+                        className={`px-4 md:px-6 py-2.5 rounded-lg text-sm font-semibold transition-all duration-200 whitespace-nowrap ${viewMode === 'past'
+                            ? 'bg-brand-primary text-white shadow-md'
+                            : 'text-gray-600 hover:text-brand-primary'
+                            }`}
+                    >
+                        Geçmiş Etkinlikler
                     </button>
                 </div>
             </div>
@@ -282,9 +294,11 @@ export default function Workshops() {
             {filteredWorkshops.length === 0 ? (
                 <div className="text-center py-12 text-gray-500">
                     <p>
-                        {activeTab === 'monthly'
+                        {viewMode === 'monthly'
                             ? 'Bu ay için planlanmış atölye bulunamadı.'
-                            : 'Özel etkinlik bulunamadı.'}
+                            : viewMode === 'special'
+                                ? 'Özel etkinlik bulunamadı.'
+                                : 'Etkinlik bulunamadı.'}
                     </p>
                 </div>
             ) : (

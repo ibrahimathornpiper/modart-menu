@@ -59,7 +59,7 @@ export function WorkshopCard({
                 <div className="absolute top-3 left-3 flex gap-2">
                     {isExpired ? (
                         <span className="bg-gray-800 text-white text-xs font-bold px-3 py-1 rounded-full uppercase tracking-wide">
-                            Süresi Doldu
+                            BİTTİ
                         </span>
                     ) : isFull ? (
                         <span className="bg-red-500 text-white text-xs font-bold px-3 py-1 rounded-full uppercase tracking-wide shadow-md">
@@ -71,6 +71,15 @@ export function WorkshopCard({
                         </span>
                     )}
                 </div>
+
+                {/* Finished Overlay */}
+                {isExpired && (
+                    <div className="absolute inset-0 bg-black/40 flex items-center justify-center z-10 pointer-events-none">
+                        <div className="border-4 border-white/80 px-8 py-4 rotate-[-12deg] bg-black/20 backdrop-blur-[2px]">
+                            <span className="text-white text-5xl font-black tracking-widest opacity-90 drop-shadow-2xl">BİTTİ</span>
+                        </div>
+                    </div>
+                )}
 
                 <div className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/80 to-transparent p-4 pt-12">
                     <div className="flex items-center text-white/90 text-sm font-medium">
@@ -90,23 +99,14 @@ export function WorkshopCard({
                     {description}
                 </p>
 
-                {/* Progress Bar for Active Workshops */}
-                {!isExpired && (
-                    <div className="mb-4">
-                        <div className="flex justify-between text-xs mb-1 font-medium">
-                            <span className={isFull ? 'text-red-500' : 'text-brand-primary'}>
-                                {isFull ? 'Doldu' : `${capacity - filled} kişilik yer kaldı`}
-                            </span>
-                            <span className="text-gray-400">{filled}/{capacity}</span>
-                        </div>
-                        <div className="h-1.5 w-full bg-gray-100 rounded-full overflow-hidden">
-                            <div
-                                className={`h-full rounded-full ${isFull ? 'bg-red-500' : 'bg-brand-primary'}`}
-                                style={{ width: `${progress}%` }}
-                            ></div>
-                        </div>
+                {/* Capacity Status for Active Workshops */}
+                <div className="mb-4">
+                    <div className="flex justify-between text-xs mb-1 font-medium">
+                        <span className={isExpired ? 'text-gray-400' : isFull ? 'text-red-500' : 'text-brand-primary'}>
+                            {isExpired ? 'Etkinlik Tamamlandı' : isFull ? 'Doldu' : `${capacity} Kişilik Atölye`}
+                        </span>
                     </div>
-                )}
+                </div>
 
                 {/* Footer / Action */}
                 <div className="flex items-center justify-between mt-auto pt-4 border-t border-brand-secondary/30">
@@ -127,7 +127,7 @@ export function WorkshopCard({
                             }
                         `}
                     >
-                        {isExpired ? 'Geçmiş Etkinlik' : isFull ? 'Tükendi' : 'Rezervasyon Yap'}
+                        {isExpired ? 'BİTTİ' : isFull ? 'Tükendi' : 'Rezervasyon Yap'}
                     </button>
                 </div>
             </div>
