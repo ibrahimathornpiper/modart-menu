@@ -11,8 +11,12 @@ import {
     HiOutlineTrash
 } from "react-icons/hi2";
 import { stocksAPI, type Stock } from '../../services/api';
+import { useToast } from '../../context/ToastContext';
+import { useConfirm } from '../../context/ConfirmContext';
 
 export default function InventoryPage() {
+    const { showToast } = useToast();
+    const { showConfirm } = useConfirm();
     const [searchParams] = useSearchParams();
     const [activeTab, setActiveTab] = useState('Tümü');
     const [searchQuery, setSearchQuery] = useState('');
@@ -62,7 +66,7 @@ export default function InventoryPage() {
             setIsAddModalOpen(false);
             setNewItem({ name: '', group: 'Kafe Ürünleri', unit: 'Adet', stock: '', minStock: '', price: '' });
         } catch (error) {
-            alert('Ürün eklenemedi: ' + (error as Error).message);
+            showToast('Ürün eklenemedi: ' + (error as Error).message, 'error');
         }
     };
 
@@ -82,19 +86,23 @@ export default function InventoryPage() {
             await loadStocks();
             setEditingStock(null);
         } catch (error) {
-            alert('Ürün güncellenemedi: ' + (error as Error).message);
+            showToast('Ürün güncellenemedi: ' + (error as Error).message, 'error');
         }
     };
 
-    const handleDeleteStock = async (id: string) => {
-        if (!confirm('Bu envanter ürününü silmek istediğinize emin misiniz?')) return;
-
-        try {
-            await stocksAPI.delete(id);
-            await loadStocks();
-        } catch (error) {
-            alert('Ürün silinemedi: ' + (error as Error).message);
-        }
+    const handleDelete = async (id: string) => {
+        showConfirm(
+            'Bu envanter ürününü silmek istediğinize emin misiniz?',
+            async () => {
+                try {
+                    await stocksAPI.delete(id);
+                    await loadStocks();
+                    showToast('Envanter ürünü silindi', 'success');
+                } catch (error) {
+                    showToast('Silme işlemi başarısız: ' + (error as Error).message, 'error');
+                }
+            }
+        );
     };
 
     const groups = ['Tümü', ...Array.from(new Set(stocks.map(s => s.group)))];
@@ -251,7 +259,7 @@ export default function InventoryPage() {
                                             <HiOutlinePencilSquare className="w-4 h-4" />
                                         </button>
                                         <button
-                                            onClick={() => handleDeleteStock(item.id)}
+                                            onClick={() => handleDelete(item.id)}
                                             className="p-1 hover:bg-red-50 rounded text-gray-500 hover:text-red-600"
                                         >
                                             <HiOutlineTrash className="w-4 h-4" />

@@ -1,8 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { HiOutlinePlus, HiOutlineTag, HiOutlinePencilSquare, HiOutlineTrash, HiOutlineXMark, HiOutlineUserGroup, HiOutlineMagnifyingGlass } from "react-icons/hi2";
 import { campaignsAPI, customersAPI, type Campaign, type Customer } from '../../services/api';
+import { useToast } from '../../context/ToastContext';
+import { useConfirm } from '../../context/ConfirmContext';
 
 export default function CampaignsPage() {
+    const { showToast } = useToast();
+    const { showConfirm } = useConfirm();
     const [campaigns, setCampaigns] = useState<Campaign[]>([]);
     const [loading, setLoading] = useState(true);
     const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
@@ -72,14 +76,17 @@ export default function CampaignsPage() {
     };
 
     const handleDeleteCampaign = async (id: string) => {
-        if (!confirm('Bu kampanyayı silmek istediğinize emin misiniz?')) return;
-
-        try {
-            await campaignsAPI.delete(id);
-            await loadCampaigns();
-        } catch (error) {
-            alert('Kampanya silinemedi: ' + (error as Error).message);
-        }
+        showConfirm(
+            'Bu kampanyayı silmek istediğinize emin misiniz?',
+            async () => {
+                try {
+                    await campaignsAPI.delete(id);
+                    await loadCampaigns();
+                } catch (error) {
+                    showToast('Kampanya silinemedi: ' + (error as Error).message, 'error');
+                }
+            }
+        );
     };
 
     const toggleCampaignStatus = async (campaign: Campaign) => {
@@ -87,7 +94,7 @@ export default function CampaignsPage() {
             await campaignsAPI.update(campaign.id, { isActive: !campaign.isActive });
             await loadCampaigns();
         } catch (error) {
-            alert('Kampanya durumu güncellenemedi');
+            showToast('Kampanya durumu güncellenemedi', 'error');
         }
     };
 
@@ -119,7 +126,7 @@ export default function CampaignsPage() {
             setFormData(initialFormState);
             setEditingCampaign(null);
         } catch (error) {
-            alert('Kampanya kaydedilemedi: ' + (error as Error).message);
+            showToast('Kampanya kaydedilemedi: ' + (error as Error).message, 'error');
         }
     };
 
@@ -202,7 +209,7 @@ export default function CampaignsPage() {
             ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                     {campaigns.map(campaign => (
-                        <div key={campaign.id} className={`bg-white rounded-xl border shadow-sm overflow-hidden ${campaign.isActive ? 'border-brand-secondary' : 'border-gray-200 opacity-75'}`}>
+                        <div key={campaign.id} className={`bg - white rounded - xl border shadow - sm overflow - hidden ${campaign.isActive ? 'border-brand-secondary' : 'border-gray-200 opacity-75'} `}>
                             <div className="p-4 border-b border-gray-100 flex justify-between items-start">
                                 <div>
                                     <h3 className="font-bold text-gray-900">{campaign.name}</h3>
@@ -210,7 +217,7 @@ export default function CampaignsPage() {
                                 </div>
                                 <button
                                     onClick={() => toggleCampaignStatus(campaign)}
-                                    className={`px-2 py-1 rounded-lg text-xs font-bold transition-all hover:scale-105 active:scale-95 cursor-pointer select-none ${campaign.isActive ? 'bg-green-100 text-green-700 hover:bg-green-200' : 'bg-gray-100 text-gray-500 hover:bg-gray-200'}`}
+                                    className={`px - 2 py - 1 rounded - lg text - xs font - bold transition - all hover: scale - 105 active: scale - 95 cursor - pointer select - none ${campaign.isActive ? 'bg-green-100 text-green-700 hover:bg-green-200' : 'bg-gray-100 text-gray-500 hover:bg-gray-200'} `}
                                     title={campaign.isActive ? "Pasif yap" : "Aktif yap"}
                                 >
                                     {campaign.isActive ? 'Aktif' : 'Pasif'}
@@ -220,7 +227,7 @@ export default function CampaignsPage() {
                                 <div className="flex justify-between items-center text-sm">
                                     <span className="text-gray-500">İndirim</span>
                                     <span className="font-bold text-brand-primary">
-                                        {campaign.discountType === 'percentage' ? `%${campaign.discountValue}` : `₺${campaign.discountValue}`}
+                                        {campaign.discountType === 'percentage' ? `% ${campaign.discountValue} ` : `₺${campaign.discountValue} `}
                                     </span>
                                 </div>
                                 <div className="flex justify-between items-center text-sm">
@@ -238,7 +245,7 @@ export default function CampaignsPage() {
                             <div className="bg-gray-50 p-3 flex items-center justify-between border-t border-gray-100">
                                 <span className="text-xs text-gray-500">
                                     {new Date(campaign.validFrom).toLocaleDateString('tr-TR')}
-                                    {campaign.validUntil ? ` - ${new Date(campaign.validUntil).toLocaleDateString('tr-TR')}` : ' - Süresiz'}
+                                    {campaign.validUntil ? ` - ${new Date(campaign.validUntil).toLocaleDateString('tr-TR')} ` : ' - Süresiz'}
                                 </span>
                                 <div className="flex gap-2">
                                     <button

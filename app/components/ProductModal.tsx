@@ -1,6 +1,7 @@
 
 import React from 'react';
 import { useCart } from '../context/CartContext';
+import { useToast } from '../context/ToastContext';
 import { HiXMark, HiOutlinePlus, HiOutlineMinus } from "react-icons/hi2";
 
 interface ProductModalProps {
@@ -19,6 +20,7 @@ interface ProductModalProps {
 
 export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
     const { addToCart } = useCart();
+    const { showToast } = useToast();
     const [quantity, setQuantity] = React.useState(1);
 
     // Reset quantity when modal opens
@@ -30,7 +32,7 @@ export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
 
     const increaseQuantity = () => {
         if (product?.availableStock !== undefined && quantity + 1 > product.availableStock) {
-            alert(`Stokta sadece ${product.availableStock} adet var.`);
+            showToast(`Stokta sadece ${product.availableStock} adet var.`, 'error');
             return;
         }
         setQuantity(q => q + 1);

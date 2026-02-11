@@ -11,6 +11,7 @@ import type { Route } from "./+types/root";
 import { CartProvider } from "./context/CartContext";
 import { AuthProvider } from "./context/AuthContext";
 import { ToastProvider } from "./context/ToastContext";
+import { ConfirmProvider } from "./context/ConfirmContext";
 import { TableProvider } from "./context/TableContext";
 import "./app.css";
 
@@ -48,13 +49,15 @@ export function Layout({ children }: { children: React.ReactNode }) {
 export default function App() {
   return (
     <ToastProvider>
-      <AuthProvider>
-        <TableProvider>
-          <CartProvider>
-            <Outlet />
-          </CartProvider>
-        </TableProvider>
-      </AuthProvider>
+      <ConfirmProvider>
+        <AuthProvider>
+          <TableProvider>
+            <CartProvider>
+              <Outlet />
+            </CartProvider>
+          </TableProvider>
+        </AuthProvider>
+      </ConfirmProvider>
     </ToastProvider>
   );
 }

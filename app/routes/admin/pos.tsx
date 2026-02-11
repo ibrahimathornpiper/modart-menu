@@ -29,6 +29,8 @@ import {
     type Order,
     type Request as OrderRequest
 } from '../../services/api';
+import { useToast } from '../../context/ToastContext';
+import { useConfirm } from '../../context/ConfirmContext';
 
 // --- Types ---
 interface OrderItem {
@@ -63,6 +65,8 @@ interface LocalTable {
 }
 
 export default function POSPage() {
+    const { showToast } = useToast();
+    const { showConfirm } = useConfirm();
     const [tables, setTables] = useState<LocalTable[]>([]);
     const [tableToClose, setTableToClose] = useState<number | null>(null);
     const [showCloseTableModal, setShowCloseTableModal] = useState(false);
@@ -273,7 +277,7 @@ export default function POSPage() {
             } catch (finalError) {
                 console.error("Critical error in loadData finally block", finalError);
                 addLog(`Finally block crash: ${(finalError as Error).message}`);
-                alert("Veri işleme hatası: " + (finalError as Error).message);
+                showToast("Veri işleme hatası: " + (finalError as Error).message, 'error');
             }
             addLog("Finished loading.");
             setLoading(false);
@@ -376,7 +380,7 @@ export default function POSPage() {
                     t.id === id ? { ...t, status: 'occupied', startTime: new Date(), items: [], paidItems: [], paidTotal: 0 } : t
                 ));
             } catch (error) {
-                alert('Masa açılamadı');
+                showToast('Masa açılamadı', 'error');
             }
         }
         // Whether empty (now occupied) or already occupied, open detail view
@@ -425,7 +429,7 @@ export default function POSPage() {
             setSelectedItemIds(new Set()); // Clear selections
             setPaymentQuantities({});
         } catch (error) {
-            alert('Masa kapatılamadı: ' + (error as Error).message);
+            showToast('Masa kapatılamadı: ' + (error as Error).message, 'error');
         }
     };
 
@@ -493,7 +497,7 @@ export default function POSPage() {
             });
 
         if (paymentData.length === 0) {
-            alert('Lütfen ödenecek ürünleri seçin.');
+            showToast('Lütfen ödenecek ürünleri seçin.', 'info');
             return;
         }
 
@@ -509,7 +513,7 @@ export default function POSPage() {
 
     const initiateDiscountForSelectedItems = () => {
         if (!selectedTable || selectedItemIds.size === 0) {
-            alert('Lütfen indirim uygulanacak ürünleri seçin.');
+            showToast('Lütfen indirim uygulanacak ürünleri seçin.', 'info');
             return;
         }
         setDiscountRate('');
@@ -520,7 +524,7 @@ export default function POSPage() {
         if (!selectedTable || !discountRate) return;
         const rate = parseFloat(discountRate);
         if (isNaN(rate) || rate < 0 || rate > 100) {
-            alert('Geçerli bir indirim oranı giriniz (0-100).');
+            showToast('Geçerli bir indirim oranı giriniz (0-100).', 'info');
             return;
         }
 
@@ -557,7 +561,7 @@ export default function POSPage() {
 
     const removeDiscountFromSelectedItems = async () => {
         if (!selectedTable || selectedItemIds.size === 0) {
-            alert('Lütfen indirimi kaldırılacak ürünleri seçin.');
+            showToast('Lütfen indirimi kaldırılacak ürünleri seçin.', 'info');
             return;
         }
 
@@ -618,11 +622,11 @@ export default function POSPage() {
                 setPaymentQuantities({});
                 setSelectedItemIds(new Set());
                 setManualPaymentQty('');
-                alert('Ödeme alındı');
+                showToast('Ödeme alındı', 'success');
                 await loadData();
             } catch (error) {
                 setPayingSelected(false);
-                alert('Ödeme başarısız: ' + (error as Error).message);
+                showToast('Ödeme başarısız: ' + (error as Error).message, 'error');
             }
         } else {
             // Pay All
@@ -636,7 +640,7 @@ export default function POSPage() {
                 setShowCloseTableModal(true);
                 await loadData();
             } catch (error) {
-                alert('Toplu ödeme işlemi başarısız: ' + (error as Error).message);
+                showToast('Toplu ödeme işlemi başarısız: ' + (error as Error).message, 'error');
             } finally {
                 setPayingAll(false);
             }
@@ -664,7 +668,7 @@ export default function POSPage() {
 
             // UI note: The user will see the items appear in the list.
         } catch (error) {
-            alert('Talep onaylanamadı');
+            showToast('Talep onaylanamadı', 'error');
         }
     };
 
@@ -767,13 +771,15 @@ export default function POSPage() {
     const handleRemoveItem = (uniqueId: string) => {
         if (!selectedTable) return;
 
-        if (!confirm('Bu ürünü silmek istediğinize emin misiniz?')) return;
+        showConfirm(
+            'Bu ürünü silmek istediğinize emin misiniz?',
+            () => {
+                const newItems = selectedTable.items.filter(item => item.uniqueId !== uniqueId);
 
-        const newItems = selectedTable.items.filter(item => item.uniqueId !== uniqueId);
-
-        // Optimistically update
-        setTables(prev => prev.map(t => t.id === selectedTable.id ? { ...t, items: newItems } : t));
-        syncTableItemsToBackend(selectedTable.id, selectedTable.activeOrderId, newItems);
+                setTables(prev => prev.map(t => t.id === selectedTable.id ? { ...t, items: newItems } : t));
+                syncTableItemsToBackend(selectedTable.id, selectedTable.activeOrderId, newItems);
+            }
+        );
     };
 
     const calculateTotal = (items: OrderItem[]) => {
@@ -1837,7 +1843,7 @@ export default function POSPage() {
                                                     ));
                                                     setSelectedTableId(null);
                                                 } catch (e) {
-                                                    alert('Masa kapatılamadı');
+                                                    showToast('Masa kapatılamadı', 'error');
                                                 }
                                             }
                                             setShowCloseTableModal(false);
@@ -1902,7 +1908,7 @@ export default function POSPage() {
                                                     ));
                                                     setSelectedTableId(null);
                                                 } catch (e) {
-                                                    alert('Masa kapatılamadı');
+                                                    showToast('Masa kapatılamadı', 'error');
                                                 }
                                             }
                                             setShowCloseTableModal(false);

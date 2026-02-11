@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { HiOutlineXMark, HiOutlineCloud, HiOutlineBolt } from "react-icons/hi2";
+import { useToast } from '../context/ToastContext';
 
 interface TokenXModalProps {
     isOpen: boolean;
@@ -7,6 +8,7 @@ interface TokenXModalProps {
 }
 
 export function TokenXModal({ isOpen, onClose }: TokenXModalProps) {
+    const { showToast } = useToast();
     const [apiUrl, setApiUrl] = useState('');
     const [apiKey, setApiKey] = useState('');
     const [isTestMode, setIsTestMode] = useState(false);
@@ -19,14 +21,14 @@ export function TokenXModal({ isOpen, onClose }: TokenXModalProps) {
         // Mock connection test
         setTimeout(() => {
             setIsTestingConnection(false);
-            alert('Bağlantı testi başarılı! Token X sunucularına erişilebiliyor.');
+            showToast('Bağlantı testi başarılı! Token X sunucularına erişilebiliyor.', 'success');
         }, 1500);
     };
 
     const handleSave = (e: React.FormEvent) => {
         e.preventDefault();
         // Mock save
-        alert('Entegrasyon ayarları kaydedildi.');
+        showToast('Entegrasyon ayarları kaydedildi.', 'success');
         onClose();
     };
 
