@@ -16,12 +16,12 @@ services:
     ports:
       - "${BACKEND_PORT}:${BACKEND_PORT}"
     restart: always
-    develop:
-      watch:
-        - action: rebuild
-          path: ./package.json
-        - action: rebuild
-          path: ./Dockerfile
+    #develop:
+    #  watch:
+    #    - action: rebuild
+    #      path: ./package.json
+    #    - action: rebuild
+    #      path: ./Dockerfile
 
   # === FRONTEND ===
   frontend:
@@ -40,12 +40,12 @@ services:
     restart: always
     depends_on:
       - backend
-    develop:
-      watch:
-        - action: rebuild
-          path: ./package.json
-        - action: rebuild
-          path: ./Dockerfile
+    # develop:
+    # watch:
+    #   - action: rebuild
+    #      path: ./package.json
+    #    - action: rebuild
+    #      path: ./Dockerfile
 
   # === DATABASE ===
   postgres:

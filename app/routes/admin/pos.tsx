@@ -15,7 +15,8 @@ import {
     HiOutlineArrowDownTray,
     HiOutlineBanknotes,
     HiCreditCard,
-    HiPrinter
+    HiPrinter,
+    HiGift
 } from "react-icons/hi2";
 import {
     tablesAPI,
@@ -35,6 +36,7 @@ interface OrderItem {
     uniqueId?: string; // Unique instance ID
     name: string;
     price: number;
+    originalPrice?: number; // Store original price for discount calculation
     quantity: number;
     category: string;
     isIkram?: boolean;
@@ -95,6 +97,10 @@ export default function POSPage() {
 
 
     const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<'Nakit' | 'Banka Kartı'>('Nakit');
+    // Discount State
+    const [showDiscountModal, setShowDiscountModal] = useState(false);
+    const [discountRate, setDiscountRate] = useState<string>('');
+
 
     // Takeaway State
     const [allDailyOrders, setAllDailyOrders] = useState<Order[]>([]); // All orders for Z-Report
@@ -501,6 +507,84 @@ export default function POSPage() {
         setShowPaymentMethodModal(true);
     };
 
+    const initiateDiscountForSelectedItems = () => {
+        if (!selectedTable || selectedItemIds.size === 0) {
+            alert('Lütfen indirim uygulanacak ürünleri seçin.');
+            return;
+        }
+        setDiscountRate('');
+        setShowDiscountModal(true);
+    };
+
+    const applyDiscount = async () => {
+        if (!selectedTable || !discountRate) return;
+        const rate = parseFloat(discountRate);
+        if (isNaN(rate) || rate < 0 || rate > 100) {
+            alert('Geçerli bir indirim oranı giriniz (0-100).');
+            return;
+        }
+
+        const table = tables.find(t => t.id === selectedTable.id);
+        if (!table) return;
+
+        const newItems = table.items.map(item => {
+            if (item.uniqueId && selectedItemIds.has(item.uniqueId)) {
+                // Use originalPrice if it exists, otherwise use current price as original
+                const basePrice = item.originalPrice !== undefined ? item.originalPrice : item.price;
+
+                // If originalPrice is not set, we should set it now to preserve the base price
+                const originalPrice = item.originalPrice !== undefined ? item.originalPrice : item.price;
+
+                const discountMultiplier = (100 - rate) / 100;
+                const newPrice = Math.round(originalPrice * discountMultiplier * 100) / 100;
+
+                return {
+                    ...item,
+                    price: newPrice,
+                    originalPrice: originalPrice
+                };
+            }
+            return item;
+        });
+
+        // Optimistic update
+        setTables(prev => prev.map(t => t.id === selectedTable.id ? { ...t, items: newItems } : t));
+        setShowDiscountModal(false);
+
+        // Sync to backend
+        await syncTableItemsToBackend(table.id, table.activeOrderId, newItems);
+    };
+
+    const removeDiscountFromSelectedItems = async () => {
+        if (!selectedTable || selectedItemIds.size === 0) {
+            alert('Lütfen indirimi kaldırılacak ürünleri seçin.');
+            return;
+        }
+
+        const table = tables.find(t => t.id === selectedTable.id);
+        if (!table) return;
+
+        const newItems = table.items.map(item => {
+            if (item.uniqueId && selectedItemIds.has(item.uniqueId)) {
+                // Determine the price to revert to
+                const revertedPrice = item.originalPrice !== undefined ? item.originalPrice : item.price;
+
+                return {
+                    ...item,
+                    price: revertedPrice,
+                    originalPrice: undefined
+                };
+            }
+            return item;
+        });
+
+        // Optimistic update
+        setTables(prev => prev.map(t => t.id === selectedTable.id ? { ...t, items: newItems } : t));
+
+        // Sync to backend
+        await syncTableItemsToBackend(table.id, table.activeOrderId, newItems);
+    };
+
     const processPayment = async (method: 'Nakit' | 'Banka Kartı') => {
         const table = tables.find(t => t.id === pendingPaymentContext?.tableId);
         if (!table || !pendingPaymentContext) return;
@@ -657,6 +741,39 @@ export default function POSPage() {
             console.error('Failed to sync items:', error);
             // Ideally revert optimistic update here on error
         }
+    };
+
+    const handleToggleIkram = (uniqueId: string) => {
+        if (!selectedTable) return;
+
+        const newItems = selectedTable.items.map(item => {
+            if (item.uniqueId === uniqueId) {
+                const isIkram = !item.isIkram;
+                return {
+                    ...item,
+                    isIkram,
+                    price: isIkram ? 0 : (item.originalPrice || item.price),
+                    originalPrice: isIkram ? (item.originalPrice || item.price) : item.originalPrice
+                };
+            }
+            return item;
+        });
+
+        // Optimistically update
+        setTables(prev => prev.map(t => t.id === selectedTable.id ? { ...t, items: newItems } : t));
+        syncTableItemsToBackend(selectedTable.id, selectedTable.activeOrderId, newItems);
+    };
+
+    const handleRemoveItem = (uniqueId: string) => {
+        if (!selectedTable) return;
+
+        if (!confirm('Bu ürünü silmek istediğinize emin misiniz?')) return;
+
+        const newItems = selectedTable.items.filter(item => item.uniqueId !== uniqueId);
+
+        // Optimistically update
+        setTables(prev => prev.map(t => t.id === selectedTable.id ? { ...t, items: newItems } : t));
+        syncTableItemsToBackend(selectedTable.id, selectedTable.activeOrderId, newItems);
     };
 
     const calculateTotal = (items: OrderItem[]) => {
@@ -1342,13 +1459,47 @@ export default function POSPage() {
                                                                         </span>
                                                                     )}
                                                                 </div>
-                                                                <div className="text-xs text-brand-primary font-medium">₺{item.price}</div>
+                                                                <div className="text-xs text-brand-primary font-medium flex items-center gap-1">
+                                                                    {item.originalPrice && item.originalPrice !== item.price && (
+                                                                        <span className="text-[10px] text-gray-400 line-through">₺{item.originalPrice}</span>
+                                                                    )}
+                                                                    <span>₺{item.price}</span>
+                                                                </div>
                                                             </div>
                                                         </div>
 
                                                         <div className="flex items-center gap-2">
+                                                            <div className="flex items-center gap-1 mr-2">
+                                                                <button
+                                                                    onClick={(e) => {
+                                                                        e.stopPropagation();
+                                                                        item.uniqueId && handleToggleIkram(item.uniqueId);
+                                                                    }}
+                                                                    className={`p-1.5 rounded-lg transition-colors ${item.isIkram
+                                                                        ? 'bg-orange-100 text-orange-600 hover:bg-orange-200'
+                                                                        : 'text-gray-400 hover:bg-gray-100 hover:text-gray-600'
+                                                                        }`}
+                                                                    title="İkram"
+                                                                >
+                                                                    <HiGift className="w-4 h-4" />
+                                                                </button>
+                                                                <button
+                                                                    onClick={(e) => {
+                                                                        e.stopPropagation();
+                                                                        item.uniqueId && handleRemoveItem(item.uniqueId);
+                                                                    }}
+                                                                    className="p-1.5 rounded-lg text-gray-400 hover:bg-red-50 hover:text-red-600 transition-colors"
+                                                                    title="Sil"
+                                                                >
+                                                                    <HiOutlineTrash className="w-4 h-4" />
+                                                                </button>
+                                                            </div>
                                                             <span className="font-bold text-gray-900 min-w-[60px] text-right">
-                                                                ₺{item.price * currentPayQty}
+                                                                {item.isIkram ? (
+                                                                    <span className="text-orange-600">İKRAM</span>
+                                                                ) : (
+                                                                    `₺${item.price * currentPayQty}`
+                                                                )}
                                                             </span>
                                                         </div>
                                                     </div>
@@ -1360,91 +1511,105 @@ export default function POSPage() {
 
                             {/* Actions Area */}
                             <div className="p-4 border-t border-gray-100 space-y-3 bg-gray-50">
-                                {/* Product Selector Button */}
+                                {/* Ürün Ekle - Ana Aksiyon */}
                                 <button
                                     onClick={() => setShowProductSelector(true)}
-                                    className="w-full py-3 bg-gray-900 text-white rounded-xl font-bold flex items-center justify-center gap-2 hover:bg-gray-800 transition-colors"
+                                    className="w-full py-3 bg-gray-900 text-white rounded-xl font-bold flex items-center justify-center gap-2 hover:bg-gray-800 transition-colors shadow-lg shadow-gray-200"
                                 >
                                     <HiOutlinePlus className="w-5 h-5" />
                                     Ürün Ekle
                                 </button>
 
-
-
-                                {/* Totals & Payment */}
-                                <div className="bg-white p-4 rounded-xl border border-gray-200 space-y-3">
-                                    {/* Paid Total */}
-                                    {selectedTable.paidTotal > 0 && (
-                                        <div className="flex justify-between items-center text-sm text-green-600">
-                                            <span className="flex items-center gap-1">
-                                                <HiOutlineCheckCircle className="w-4 h-4" />
-                                                Ödenen
-                                            </span>
-                                            <span className="font-bold">₺{selectedTable.paidTotal.toFixed(2)}</span>
+                                <div className="bg-white p-4 rounded-xl border border-gray-200 space-y-4">
+                                    {/* Özet Bilgiler */}
+                                    <div className="space-y-2 pb-3 border-b border-gray-100">
+                                        <div className="flex justify-between items-center text-xs font-semibold text-gray-400 uppercase tracking-wider">
+                                            <span>Masa Özeti</span>
                                         </div>
-                                    )}
 
-                                    {/* Selected Items Info & Input */}
-
-
-                                    {/* Remaining Total Area */}
-                                    <div className="space-y-1 pt-2 border-t border-gray-100">
-                                        <div className="flex justify-between items-center text-sm font-bold text-gray-500">
-                                            <span>TOPLAM SİPARİŞ</span>
-                                            <span>₺{(calculateTotal(selectedTable.items) + (selectedTable.paidTotal || 0)).toFixed(2)}</span>
+                                        <div className="flex justify-between items-center text-sm">
+                                            <span className="text-gray-500 font-medium">Toplam Sipariş</span>
+                                            <span className="font-bold text-gray-900">₺{(calculateTotal(selectedTable.items) + (selectedTable.paidTotal || 0)).toFixed(2)}</span>
                                         </div>
 
                                         {selectedTable.paidTotal > 0 && (
-                                            <div className="flex justify-between items-center text-sm font-bold text-green-600">
-                                                <span>ÖDENEN</span>
-                                                <span>₺{selectedTable.paidTotal.toFixed(2)}</span>
+                                            <div className="flex justify-between items-center text-sm text-green-600">
+                                                <span className="flex items-center gap-1 font-medium">
+                                                    <HiOutlineCheckCircle className="w-4 h-4" />
+                                                    Ödenen
+                                                </span>
+                                                <span className="font-bold">₺{selectedTable.paidTotal.toFixed(2)}</span>
                                             </div>
                                         )}
 
-                                        <div className="flex justify-between items-center text-lg font-bold text-red-600 pt-1">
-                                            <span>KALAN TUTAR</span>
-                                            <span>₺{calculateTotal(selectedTable.items).toFixed(2)}</span>
+                                        <div className="flex justify-between items-center pt-1">
+                                            <span className="text-lg font-bold text-gray-800">Kalan Tutar</span>
+                                            <span className="text-2xl font-black text-red-600">₺{calculateTotal(selectedTable.items).toFixed(2)}</span>
                                         </div>
                                     </div>
 
-                                    {/* Payment Method Selector */}
+                                    {/* Aksiyon Butonları */}
+                                    <div className="space-y-3">
+                                        {/* Seçili Ürün İşlemleri - Yan yana */}
+                                        <div className="grid grid-cols-3 gap-2">
+                                            <button
+                                                onClick={initiatePaySelectedItems}
+                                                disabled={selectedItemIds.size === 0 || payingSelected}
+                                                className={`py-3 px-1 text-xs font-bold rounded-xl transition-all flex flex-col items-center justify-center gap-1 border-2 ${selectedItemIds.size > 0
+                                                    ? 'border-brand-primary text-brand-primary bg-brand-primary/5 hover:bg-brand-primary/10'
+                                                    : 'border-gray-100 text-gray-300 cursor-not-allowed'
+                                                    }`}
+                                            >
+                                                <HiOutlineCurrencyDollar className="w-5 h-5" />
+                                                {payingSelected ? 'Ödeniyor...' : 'Seçileni Öde'}
+                                            </button>
 
+                                            <button
+                                                onClick={initiateDiscountForSelectedItems}
+                                                disabled={selectedItemIds.size === 0 || payingSelected}
+                                                className={`py-3 px-1 text-xs font-bold rounded-xl transition-all flex flex-col items-center justify-center gap-1 border-2 ${selectedItemIds.size > 0
+                                                    ? 'border-orange-400 text-orange-500 bg-orange-50 hover:bg-orange-100'
+                                                    : 'border-gray-100 text-gray-300 cursor-not-allowed'
+                                                    }`}
+                                            >
+                                                <HiOutlineCurrencyDollar className="w-5 h-5" />
+                                                İndirim Uygula
+                                            </button>
 
-                                    {/* Payment Buttons */}
-                                    <div className="grid grid-cols-2 gap-3 pt-2">
-                                        <button
-                                            onClick={initiatePaySelectedItems}
-                                            disabled={selectedItemIds.size === 0 || payingSelected}
-                                            className={`py-3 font-bold rounded-xl transition-all flex items-center justify-center gap-2 shadow-sm ${selectedItemIds.size > 0
-                                                ? 'bg-brand-primary text-white hover:bg-brand-primary/90 shadow-brand-primary/30'
-                                                : 'bg-gray-100 text-gray-400 cursor-not-allowed'
-                                                }`}
-                                        >
-                                            <HiOutlineCurrencyDollar className="w-5 h-5" />
-                                            {payingSelected ? 'Ödeniyor...' : 'Seçilenleri Öde'}
-                                        </button>
+                                            <button
+                                                onClick={removeDiscountFromSelectedItems}
+                                                disabled={selectedItemIds.size === 0 || payingSelected}
+                                                className={`py-3 px-1 text-xs font-bold rounded-xl transition-all flex flex-col items-center justify-center gap-1 border-2 ${selectedItemIds.size > 0
+                                                    ? 'border-red-400 text-red-500 bg-red-50 hover:bg-red-100'
+                                                    : 'border-gray-100 text-gray-300 cursor-not-allowed'
+                                                    }`}
+                                            >
+                                                <HiOutlineTrash className="w-5 h-5" />
+                                                İndirimi Kaldır
+                                            </button>
+                                        </div>
 
+                                        {/* Toplu Öde - Tam Genişlik */}
                                         <button
                                             onClick={initiatePayAllItems}
                                             disabled={payingAll || (selectedTable.items.length === 0 && selectedTable.paidTotal === 0)}
-                                            className="py-3 bg-green-500 text-white font-bold rounded-xl hover:bg-green-600 transition-all flex items-center justify-center gap-2 shadow-sm shadow-green-500/30 disabled:opacity-50 disabled:cursor-not-allowed"
+                                            className="w-full py-4 bg-green-500 text-white font-extrabold rounded-xl hover:bg-green-600 transition-all flex items-center justify-center gap-3 shadow-md shadow-green-200 disabled:opacity-50 disabled:grayscale"
                                         >
-                                            <HiOutlineCheckCircle className="w-5 h-5" />
-                                            {payingAll ? 'Kapatılıyor...' : 'Toplu Öde'}
+                                            <HiOutlineCheckCircle className="w-6 h-6" />
+                                            {payingAll ? 'İşlem Yapılıyor...' : 'TOPLU ÖDEME AL / KAPAT'}
                                         </button>
                                     </div>
 
-                                    {/* Close Button */}
+                                    {/* Vazgeç/Kapat */}
                                     <button
                                         onClick={() => {
                                             setSelectedTableId(null);
                                             setSelectedItemIds(new Set());
                                             setPaymentQuantities({});
                                         }}
-                                        className="w-full py-2 bg-gray-100 text-gray-700 font-bold rounded-lg hover:bg-gray-200 transition-colors flex items-center justify-center gap-2"
+                                        className="w-full py-2 text-gray-400 font-semibold text-sm hover:text-gray-600 transition-colors"
                                     >
-                                        <HiXMark className="w-5 h-5" />
-                                        Kapat
+                                        İşlemi İptal Et
                                     </button>
                                 </div>
                             </div>
@@ -1795,6 +1960,65 @@ export default function POSPage() {
                     </div>
                 </div>
             )}
+            {/* Discount Modal */}
+            {showDiscountModal && (
+                <div className="fixed inset-0 z-[75] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-in fade-in duration-200">
+                    <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm overflow-hidden animate-in zoom-in-95 duration-200">
+                        <div className="p-6 text-center border-b border-gray-100 bg-orange-50">
+                            <div className="w-16 h-16 bg-orange-100 rounded-full flex items-center justify-center mx-auto mb-4">
+                                <HiOutlineCurrencyDollar className="w-8 h-8 text-orange-600" />
+                            </div>
+                            <h3 className="text-xl font-bold text-gray-900 mb-1">İndirim Uygula</h3>
+                            <p className="text-gray-500 text-sm">
+                                Seçili {selectedItemIds.size} ürüne uygulanacak indirim oranı (%)
+                            </p>
+                        </div>
+                        <div className="p-6 space-y-4">
+                            <div>
+                                <label className="block text-sm font-bold text-gray-700 mb-2">İndirim Oranı (%)</label>
+                                <input
+                                    type="number"
+                                    min="0"
+                                    max="100"
+                                    value={discountRate}
+                                    onChange={(e) => setDiscountRate(e.target.value)}
+                                    placeholder="Örn: 10"
+                                    className="w-full px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl font-bold text-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500 outline-none transition-all placeholder:font-normal"
+                                    autoFocus
+                                />
+                            </div>
+
+                            {/* Quick Percentages */}
+                            <div className="flex gap-2 justify-center">
+                                {[10, 20, 50].map(pct => (
+                                    <button
+                                        key={pct}
+                                        onClick={() => setDiscountRate(pct.toString())}
+                                        className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 rounded-lg text-sm font-bold text-gray-600 transition-colors"
+                                    >
+                                        %{pct}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+                        <div className="p-4 bg-gray-50 border-t border-gray-100 flex gap-3">
+                            <button
+                                onClick={() => setShowDiscountModal(false)}
+                                className="flex-1 py-3 bg-white border border-gray-200 text-gray-700 font-bold rounded-xl hover:bg-gray-50 transition-colors"
+                            >
+                                İptal
+                            </button>
+                            <button
+                                onClick={applyDiscount}
+                                className="flex-1 py-3 bg-orange-500 text-white font-bold rounded-xl hover:bg-orange-600 transition-colors shadow-lg shadow-orange-500/20"
+                            >
+                                Uygula
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
             {/* Report Modal */}
             {isReportModalOpen && (
                 <div className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
