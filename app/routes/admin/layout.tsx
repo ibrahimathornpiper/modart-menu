@@ -171,8 +171,8 @@ export default function AdminLayout() {
                     src="/modart-black.png"
                     alt="Modart Admin"
                     className={`
-                        h-auto brightness-0 invert transition-all duration-300
-                        ${isCollapsed && !isMobile ? 'w-8' : 'w-28 md:w-32'}
+                        h-auto brightness-0 invert transition-all duration-300 drop-shadow-[0_0_8px_rgba(255,255,255,0.3)] filter contrast-125
+                        ${isCollapsed && !isMobile ? 'w-10' : 'w-32 md:w-40'}
                     `}
                 />
 
