@@ -89,12 +89,17 @@ export function Layout({ children }: { children: React.ReactNode }) {
                         </NavLink>
                         <div className="h-4 w-px bg-brand-primary/20"></div>
                         {user ? (
-                            <button
-                                onClick={logout}
-                                className="text-sm font-medium text-gray-600 hover:text-brand-primary transition-colors"
-                            >
-                                Çıkış Yap ({user.name})
-                            </button>
+                            <div className="flex items-center gap-4">
+                                <span className="text-sm font-semibold text-brand-primary">
+                                    Hoşgeldiniz {(user.name || user.username).split('@')[0]}
+                                </span>
+                                <button
+                                    onClick={logout}
+                                    className="text-sm font-medium text-gray-600 hover:text-brand-primary transition-colors"
+                                >
+                                    Çıkış Yap
+                                </button>
+                            </div>
                         ) : (
                             <button
                                 onClick={() => setIsLoginModalOpen(true)}

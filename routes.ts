@@ -13,6 +13,15 @@ import { Strategy as InstagramStrategy } from 'passport-instagram';
 
 const router = express.Router();
 
+// Helper to ensure names are never emails
+const getCleanName = (name: string | null | undefined, username: string): string => {
+    const val = name || username || "Misafir";
+    if (typeof val === 'string' && val.includes('@')) {
+        return val.split('@')[0];
+    }
+    return val;
+};
+
 // ============ PASSPORT CONFIG ============
 passport.use(new GoogleStrategy({
     clientID: process.env.GOOGLE_CLIENT_ID || 'dummy',
@@ -78,12 +87,20 @@ async function getOrCreateSocialUser(data: { email?: string, name: string, sourc
         user = await prisma.user.create({
             data: {
                 username,
-                name: data.name,
+                name: getCleanName(data.name || customer?.name, username),
                 email: data.email,
                 password: bcrypt.hashSync(Math.random().toString(36), 10), // Random password
                 role: 'user'
             }
         });
+    } else if (!user.name || user.name.includes('@')) {
+        const syncedName = getCleanName(data.name || customer?.name, username);
+        if (user.name !== syncedName) {
+            user = await prisma.user.update({
+                where: { id: user.id },
+                data: { name: syncedName }
+            });
+        }
     }
     return user;
 }
@@ -890,6 +907,19 @@ router.post('/auth/login', async (req, res) => {
         const token = jwt.sign({ id: user.id, username: user.username, role: user.role }, process.env.JWT_SECRET || 'secret', { expiresIn: '1d' });
         console.log('[LOGIN] JWT Signed. Sending response.');
 
+        // Attempt to find a synchronized name from Customer table if user name is missing
+        let displayName = user.name;
+        if (!displayName) {
+            const customer = await prisma.customer.findFirst({
+                where: { OR: [{ email: user.email || 'xxx' }, { name: user.username }] }
+            });
+            if (customer) {
+                displayName = customer.name;
+                // Sync back to User if possible
+                await prisma.user.update({ where: { id: user.id }, data: { name: customer.name } }).catch(() => { });
+            }
+        }
+
         let parsedPermissions = null;
         if (user.permissions) {
             try {
@@ -904,7 +934,8 @@ router.post('/auth/login', async (req, res) => {
             user: {
                 id: user.id,
                 username: user.username,
-                name: user.name,
+                name: getCleanName(displayName, user.username),
+                email: user.email,
                 role: user.role,
                 permissions: parsedPermissions
             }
@@ -923,21 +954,62 @@ router.post('/auth/register', async (req, res) => {
 
         const hashedPassword = bcrypt.hashSync(password, 10);
         const user = await prisma.user.create({
-            data: { username, password: hashedPassword, email, name }
+            data: { username, password: hashedPassword, email, name: name || username }
         });
 
         // Create Customer Record for Admin Panel Visibility
-        // Use helper if available, or manual create
         await getOrCreateUser({
-            name: name || username, // Fallback to username if name not provided
+            name: name || username,
             email: email,
-            phone: phone
+            phone: phone,
+            source: 'Manual'
         });
 
-        res.json({ success: true, user: { id: user.id, username: user.username } });
+        const token = jwt.sign({ id: user.id, username: user.username, role: user.role }, process.env.JWT_SECRET || 'secret', { expiresIn: '1d' });
+
+        res.json({
+            success: true,
+            token,
+            user: {
+                id: user.id,
+                username: user.username,
+                name: getCleanName(name, username),
+                email: user.email,
+                role: user.role
+            }
+        });
     } catch (error) {
         console.error('Registration error:', error);
         res.status(500).json({ message: 'Registration failed' });
+    }
+});
+
+router.get('/auth/me', async (req, res) => {
+    const authHeader = req.headers.authorization;
+    if (!authHeader) return res.status(401).json({ message: 'No token' });
+    const token = authHeader.split(' ')[1];
+    try {
+        const decoded = jwt.verify(token, process.env.JWT_SECRET || 'secret') as any;
+        const user = await prisma.user.findUnique({ where: { id: decoded.id } });
+        if (!user) return res.status(404).json({ message: 'User not found' });
+
+        let displayName = user.name;
+        if (!displayName || displayName.includes('@')) {
+            const customer = await prisma.customer.findFirst({
+                where: { OR: [{ email: user.email || 'xxx' }, { name: user.username }] }
+            });
+            if (customer) displayName = customer.name;
+        }
+
+        res.json({
+            id: user.id,
+            username: user.username,
+            name: getCleanName(displayName, user.username),
+            email: user.email,
+            role: user.role
+        });
+    } catch (e) {
+        res.status(401).json({ message: 'Invalid token' });
     }
 });
 

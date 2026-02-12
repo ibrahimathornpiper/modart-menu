@@ -1,13 +1,19 @@
 import React, { useState, useEffect } from 'react';
 import { HiOutlinePlus, HiOutlineTag, HiOutlinePencilSquare, HiOutlineTrash, HiOutlineXMark, HiOutlineUserGroup, HiOutlineMagnifyingGlass } from "react-icons/hi2";
-import { campaignsAPI, customersAPI, type Campaign, type Customer } from '../../services/api';
+import { campaignsAPI, customersAPI, categoriesAPI as productCategoriesAPI, customerCategoriesAPI, type Campaign, type Customer, type Category, type CustomerCategory } from '../../services/api';
+import { useToast } from '../../context/ToastContext';
+import { useConfirm } from '../../context/ConfirmContext';
 
 export default function CampaignsPage() {
+    const { showToast } = useToast();
+    const { showConfirm } = useConfirm();
     const [campaigns, setCampaigns] = useState<Campaign[]>([]);
     const [loading, setLoading] = useState(true);
     const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
     const [editingCampaign, setEditingCampaign] = useState<Campaign | null>(null);
     const [customers, setCustomers] = useState<Customer[]>([]);
+    const [categories, setCategories] = useState<Category[]>([]);
+    const [crmCategories, setCrmCategories] = useState<CustomerCategory[]>([]);
     const [userSearchQuery, setUserSearchQuery] = useState('');
     const [showUserResults, setShowUserResults] = useState(false);
 
@@ -34,12 +40,16 @@ export default function CampaignsPage() {
 
     const loadCampaigns = async () => {
         try {
-            const [campaignsData, customersData] = await Promise.all([
+            const [campaignsData, customersData, categoriesData, crmCategoriesData] = await Promise.all([
                 campaignsAPI.getAll(),
-                customersAPI.getAll()
+                customersAPI.getAll(),
+                productCategoriesAPI.getAll(),
+                customerCategoriesAPI.getAll()
             ]);
             setCampaigns(campaignsData);
             setCustomers(customersData);
+            setCategories(categoriesData);
+            setCrmCategories(crmCategoriesData);
         } catch (error) {
             console.error('Failed to load campaigns:', error);
         } finally {
@@ -72,14 +82,17 @@ export default function CampaignsPage() {
     };
 
     const handleDeleteCampaign = async (id: string) => {
-        if (!confirm('Bu kampanyayı silmek istediğinize emin misiniz?')) return;
-
-        try {
-            await campaignsAPI.delete(id);
-            await loadCampaigns();
-        } catch (error) {
-            alert('Kampanya silinemedi: ' + (error as Error).message);
-        }
+        showConfirm(
+            'Bu kampanyayı silmek istediğinize emin misiniz?',
+            async () => {
+                try {
+                    await campaignsAPI.delete(id);
+                    await loadCampaigns();
+                } catch (error) {
+                    showToast('Kampanya silinemedi: ' + (error as Error).message, 'error');
+                }
+            }
+        );
     };
 
     const toggleCampaignStatus = async (campaign: Campaign) => {
@@ -87,7 +100,7 @@ export default function CampaignsPage() {
             await campaignsAPI.update(campaign.id, { isActive: !campaign.isActive });
             await loadCampaigns();
         } catch (error) {
-            alert('Kampanya durumu güncellenemedi');
+            showToast('Kampanya durumu güncellenemedi', 'error');
         }
     };
 
@@ -119,7 +132,7 @@ export default function CampaignsPage() {
             setFormData(initialFormState);
             setEditingCampaign(null);
         } catch (error) {
-            alert('Kampanya kaydedilemedi: ' + (error as Error).message);
+            showToast('Kampanya kaydedilemedi: ' + (error as Error).message, 'error');
         }
     };
 
@@ -220,7 +233,7 @@ export default function CampaignsPage() {
                                 <div className="flex justify-between items-center text-sm">
                                     <span className="text-gray-500">İndirim</span>
                                     <span className="font-bold text-brand-primary">
-                                        {campaign.discountType === 'percentage' ? `%${campaign.discountValue}` : `₺${campaign.discountValue}`}
+                                        {campaign.discountType === 'percentage' ? `% ${campaign.discountValue} ` : `₺${campaign.discountValue} `}
                                     </span>
                                 </div>
                                 <div className="flex justify-between items-center text-sm">
@@ -231,6 +244,12 @@ export default function CampaignsPage() {
                                     </div>
                                 </div>
                                 <div className="flex justify-between items-center text-sm">
+                                    <span className="text-gray-500">Hedef Kategori</span>
+                                    <span className="font-medium text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-full text-xs">
+                                        {campaign.targetCategory || 'Tümü'}
+                                    </span>
+                                </div>
+                                <div className="flex justify-between items-center text-sm">
                                     <span className="text-gray-500">Min. Tutar</span>
                                     <span className="font-medium text-gray-700">₺{campaign.minPurchase}</span>
                                 </div>
@@ -238,7 +257,7 @@ export default function CampaignsPage() {
                             <div className="bg-gray-50 p-3 flex items-center justify-between border-t border-gray-100">
                                 <span className="text-xs text-gray-500">
                                     {new Date(campaign.validFrom).toLocaleDateString('tr-TR')}
-                                    {campaign.validUntil ? ` - ${new Date(campaign.validUntil).toLocaleDateString('tr-TR')}` : ' - Süresiz'}
+                                    {campaign.validUntil ? ` - ${new Date(campaign.validUntil).toLocaleDateString('tr-TR')} ` : ' - Süresiz'}
                                 </span>
                                 <div className="flex gap-2">
                                     <button
@@ -335,6 +354,22 @@ export default function CampaignsPage() {
                                         <option value="regular">Düzenli Müşteriler</option>
                                         <option value="new">Yeni Müşteriler</option>
                                         <option value="specific">Kişiye Özel</option>
+                                        {crmCategories.map((cat: CustomerCategory) => (
+                                            <option key={cat.id} value={cat.name}>{cat.name}</option>
+                                        ))}
+                                    </select>
+                                </div>
+                                <div>
+                                    <label className="block text-sm font-medium text-gray-700 mb-1">Hedef Kategori</label>
+                                    <select
+                                        className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-primary/50"
+                                        value={formData.targetCategory}
+                                        onChange={(e: React.ChangeEvent<HTMLSelectElement>) => setFormData({ ...formData, targetCategory: e.target.value })}
+                                    >
+                                        <option value="all">Tüm Kategoriler</option>
+                                        {categories.map((cat: Category) => (
+                                            <option key={cat.id} value={cat.name}>{cat.name}</option>
+                                        ))}
                                     </select>
                                 </div>
                                 {formData.targetSegment === 'specific' && (

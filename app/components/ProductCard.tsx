@@ -1,6 +1,7 @@
 
 import React from 'react';
 import { useCart } from '../context/CartContext';
+import { useToast } from '../context/ToastContext';
 import { HiOutlinePlus, HiOutlineMinus } from "react-icons/hi2";
 
 interface ProductProps {
@@ -32,6 +33,7 @@ export function ProductCard({
     onOpenModal
 }: ProductProps) {
     const { addToCart, items, updateQuantity } = useCart();
+    const { showToast } = useToast();
 
     // Find if item is in cart
     const cartItem = items.find(item => item.id === id);
@@ -43,7 +45,7 @@ export function ProductCard({
 
         // Check stock limit
         if (availableStock !== undefined && quantity + 1 > availableStock) {
-            alert(`Stokta sadece ${availableStock} adet var.`);
+            showToast(`Stokta sadece ${availableStock} adet var.`, 'error');
             return;
         }
 
@@ -56,7 +58,7 @@ export function ProductCard({
 
         // Check stock limit
         if (availableStock !== undefined && quantity + 1 > availableStock) {
-            alert(`Stokta sadece ${availableStock} adet var.`);
+            showToast(`Stokta sadece ${availableStock} adet var.`, 'error');
             return;
         }
 

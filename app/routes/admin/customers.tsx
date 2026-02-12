@@ -1,8 +1,14 @@
 import React, { useState, useEffect } from 'react';
-import { HiOutlineMagnifyingGlass, HiOutlineXMark, HiOutlineSparkles, HiOutlinePencilSquare, HiOutlineTrash, HiOutlineUser, HiOutlineShoppingBag, HiOutlineCalendar } from "react-icons/hi2";
+import { HiOutlineMagnifyingGlass, HiOutlineXMark, HiOutlineSparkles, HiOutlinePencilSquare, HiOutlineTrash, HiOutlineUser, HiOutlineShoppingBag, HiOutlineCalendar, HiChevronUp, HiChevronDown } from "react-icons/hi2";
 import { customersAPI, workshopsAPI, customerCategoriesAPI, type Customer, type Order, type CustomerCategory } from '../../services/api';
+import { useConfirm } from '../../context/ConfirmContext';
+import { useToast } from '../../context/ToastContext';
+
 
 export default function CustomersPage() {
+    const { showConfirm, showAlert } = useConfirm();
+    const { showToast } = useToast();
+
     const [filter, setFilter] = useState('Tümü');
     const [searchQuery, setSearchQuery] = useState('');
     const [isModalOpen, setIsModalOpen] = useState(false);
@@ -17,12 +23,23 @@ export default function CustomersPage() {
     const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
     const [newCategoryName, setNewCategoryName] = useState('');
     const [expandedOrderId, setExpandedOrderId] = useState<number | null>(null);
+    const [sortField, setSortField] = useState<keyof Customer | 'category'>('name');
+    const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
 
     const toggleOrder = (orderId: number) => {
         if (expandedOrderId === orderId) {
             setExpandedOrderId(null);
         } else {
             setExpandedOrderId(orderId);
+        }
+    };
+
+    const handleSort = (field: keyof Customer | 'category') => {
+        if (sortField === field) {
+            setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc');
+        } else {
+            setSortField(field);
+            setSortOrder('asc');
         }
     };
 
@@ -63,18 +80,41 @@ export default function CustomersPage() {
         }
     };
 
-    const filteredCustomers = customers.filter(c => {
-        const matchesFilter = filter === 'Tümü' ||
-            (filter === 'Monthly Workshop' && c.category?.name === 'Monthly Workshop') ||
-            (filter === 'Special Event' && c.category?.name === 'Special Event') ||
-            (c.category?.name === filter);
+    const filteredCustomers = customers
+        .filter(c => {
+            const matchesFilter = filter === 'Tümü' ||
+                (filter === 'Monthly Workshop' && c.category?.name === 'Monthly Workshop') ||
+                (filter === 'Special Event' && c.category?.name === 'Special Event') ||
+                (c.category?.name === filter);
 
-        const matchesSearch =
-            c.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-            c.email.toLowerCase().includes(searchQuery.toLowerCase()) ||
-            (c.phone || '').includes(searchQuery);
-        return matchesFilter && matchesSearch;
-    });
+            const matchesSearch =
+                c.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+                c.email.toLowerCase().includes(searchQuery.toLowerCase()) ||
+                (c.phone || '').includes(searchQuery);
+            return matchesFilter && matchesSearch;
+        })
+        .sort((a, b) => {
+            let aValue: any = a[sortField as keyof Customer];
+            let bValue: any = b[sortField as keyof Customer];
+
+            if (sortField === 'category') {
+                aValue = a.category?.name || '';
+                bValue = b.category?.name || '';
+            }
+
+            if (typeof aValue === 'string') {
+                aValue = aValue.toLowerCase();
+                bValue = bValue.toLowerCase();
+                return sortOrder === 'asc'
+                    ? aValue.localeCompare(bValue, 'tr')
+                    : bValue.localeCompare(aValue, 'tr');
+            }
+
+            const numA = Number(aValue) || 0;
+            const numB = Number(bValue) || 0;
+
+            return sortOrder === 'asc' ? numA - numB : numB - numA;
+        });
 
     const handleAddCustomer = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -93,8 +133,10 @@ export default function CustomersPage() {
             await loadCustomers();
             setIsModalOpen(false);
             setNewCustomer({ name: '', email: '', phone: '', source: 'Manual' });
+            showToast('Müşteri başarıyla eklendi', 'success');
+
         } catch (error) {
-            alert('Müşteri eklenemedi: ' + (error as Error).message);
+            showAlert('Müşteri eklenemedi: ' + (error as Error).message, 'error');
         }
     };
 
@@ -132,44 +174,52 @@ export default function CustomersPage() {
             await loadCustomers();
             setIsEditModalOpen(false);
             setSelectedCustomer(null);
+            showToast('Müşteri bilgileri güncellendi', 'success');
+
         } catch (error) {
-            alert('Müşteri güncellenemedi: ' + (error as Error).message);
+            showAlert('Müşteri güncellenemedi: ' + (error as Error).message, 'error');
         }
     };
 
     const handleDeleteCustomer = async (id: string) => {
-        if (!confirm('Bu müşteriyi silmek istediğinize emin misiniz?')) return;
+        showConfirm('Bu müşteriyi silmek istediğinize emin misiniz?', async () => {
+            try {
+                await customersAPI.delete(id);
+                await loadCustomers();
+                showToast('Müşteri silindi', 'success');
 
-        try {
-            await customersAPI.delete(id);
-            await loadCustomers();
-        } catch (error) {
-            alert('Müşteri silinemedi: ' + (error as Error).message);
-        }
+            } catch (error) {
+                showAlert('Müşteri silinemedi: ' + (error as Error).message, 'error');
+            }
+        });
     };
 
     const handleTogglePayment = async (workshopId: string, registrationId: number, currentPaidStatus: boolean) => {
-        if (!confirm(currentPaidStatus ? 'Ödeme durumunu "Ödenmedi" olarak değiştirmek istiyor musunuz?' : 'Ödeme durumunu "Ödendi" olarak değiştirmek istiyor musunuz?')) return;
+        showConfirm(
+            currentPaidStatus ? 'Ödeme durumunu "Ödenmedi" olarak değiştirmek istiyor musunuz?' : 'Ödeme durumunu "Ödendi" olarak değiştirmek istiyor musunuz?',
+            async () => {
+                try {
+                    await workshopsAPI.updateRegistration(workshopId, registrationId, {
+                        paid: !currentPaidStatus,
+                        paymentMethod: !currentPaidStatus ? 'Nakit' : undefined // Default to Nakit or clear
+                    });
 
-        try {
-            await workshopsAPI.updateRegistration(workshopId, registrationId, {
-                paid: !currentPaidStatus,
-                paymentMethod: !currentPaidStatus ? 'Nakit' : undefined // Default to Nakit or clear
-            });
+                    // Update local state
+                    setCustomerWorkshops(prev => prev.map(reg => {
+                        if (reg.id === registrationId) {
+                            return { ...reg, paid: !currentPaidStatus };
+                        }
+                        return reg;
+                    }));
 
-            // Update local state
-            setCustomerWorkshops(prev => prev.map(reg => {
-                if (reg.id === registrationId) {
-                    return { ...reg, paid: !currentPaidStatus };
+                    // Refresh customers list to update stats if needed
+                    // await loadCustomers(); 
+                    showToast('Ödeme durumu güncellendi', 'success');
+                } catch (error) {
+                    showAlert('Ödeme durumu güncellenemedi: ' + (error as Error).message, 'error');
                 }
-                return reg;
-            }));
-
-            // Refresh customers list to update stats if needed
-            // await loadCustomers(); 
-        } catch (error) {
-            alert('Ödeme durumu güncellenemedi: ' + (error as Error).message);
-        }
+            }
+        );
     };
 
     const handleToggleAttendance = async (workshopId: string, registrationId: number, currentAttendedStatus: boolean) => {
@@ -185,8 +235,10 @@ export default function CustomersPage() {
                 }
                 return reg;
             }));
+            showToast('Katılım durumu güncellendi', 'success');
+
         } catch (error) {
-            alert('Katılım durumu güncellenemedi: ' + (error as Error).message);
+            showAlert('Katılım durumu güncellenemedi: ' + (error as Error).message, 'error');
         }
     };
 
@@ -210,8 +262,10 @@ export default function CustomersPage() {
             setCategories(updatedCategories);
             setNewCategoryName('');
             setIsCategoryModalOpen(false);
+            showToast('Kategori oluşturuldu', 'success');
+
         } catch (error) {
-            alert('Kategori oluşturulamadı: ' + (error as Error).message);
+            showAlert('Kategori oluşturulamadı: ' + (error as Error).message, 'error');
         }
     };
 
@@ -322,12 +376,37 @@ export default function CustomersPage() {
                     <table className="w-full text-sm text-left">
                         <thead className="bg-gray-50 text-gray-500 font-semibold border-b border-gray-200">
                             <tr>
-                                <th className="px-6 py-4">MÜŞTERİ</th>
+                                <th className="px-6 py-4 cursor-pointer hover:bg-gray-100 transition-colors" onClick={() => handleSort('name')}>
+                                    <div className="flex items-center gap-1">
+                                        MÜŞTERİ
+                                        {sortField === 'name' && (sortOrder === 'asc' ? <HiChevronUp /> : <HiChevronDown />)}
+                                    </div>
+                                </th>
                                 <th className="px-6 py-4">İLETİŞİM</th>
-                                <th className="px-6 py-4">KATEGORİ</th>
-                                <th className="px-6 py-4">SEGMENT</th>
-                                <th className="px-6 py-4">TOPLAM HARCAMA</th>
-                                <th className="px-6 py-4">SİPARİŞLER</th>
+                                <th className="px-6 py-4 cursor-pointer hover:bg-gray-100 transition-colors" onClick={() => handleSort('category')}>
+                                    <div className="flex items-center gap-1">
+                                        KATEGORİ
+                                        {sortField === 'category' && (sortOrder === 'asc' ? <HiChevronUp /> : <HiChevronDown />)}
+                                    </div>
+                                </th>
+                                <th className="px-6 py-4 cursor-pointer hover:bg-gray-100 transition-colors" onClick={() => handleSort('segment')}>
+                                    <div className="flex items-center gap-1">
+                                        SEGMENT
+                                        {sortField === 'segment' && (sortOrder === 'asc' ? <HiChevronUp /> : <HiChevronDown />)}
+                                    </div>
+                                </th>
+                                <th className="px-6 py-4 cursor-pointer hover:bg-gray-100 transition-colors" onClick={() => handleSort('totalSpent')}>
+                                    <div className="flex items-center gap-1">
+                                        TOPLAM HARCAMA
+                                        {sortField === 'totalSpent' && (sortOrder === 'asc' ? <HiChevronUp /> : <HiChevronDown />)}
+                                    </div>
+                                </th>
+                                <th className="px-6 py-4 cursor-pointer hover:bg-gray-100 transition-colors" onClick={() => handleSort('ordersCount')}>
+                                    <div className="flex items-center gap-1">
+                                        SİPARİŞLER
+                                        {sortField === 'ordersCount' && (sortOrder === 'asc' ? <HiChevronUp /> : <HiChevronDown />)}
+                                    </div>
+                                </th>
                                 <th className="px-6 py-4 text-right">İŞLEMLER</th>
                             </tr>
                         </thead>
@@ -377,13 +456,13 @@ export default function CustomersPage() {
                                     <td className="px-6 py-4 text-right">
                                         <div className="flex items-center justify-end gap-2">
                                             <button
-                                                onClick={() => handleEditClick(customer)}
+                                                onClick={(e) => { e.stopPropagation(); handleEditClick(customer); }}
                                                 className="p-1 hover:bg-gray-100 rounded cursor-pointer text-gray-500 hover:text-blue-600"
                                             >
                                                 <HiOutlinePencilSquare className="w-4 h-4" />
                                             </button>
                                             <button
-                                                onClick={() => handleDeleteCustomer(customer.id)}
+                                                onClick={(e) => { e.stopPropagation(); handleDeleteCustomer(customer.id); }}
                                                 className="p-1 hover:bg-red-50 rounded cursor-pointer text-gray-500 hover:text-red-600"
                                             >
                                                 <HiOutlineTrash className="w-4 h-4" />
@@ -505,14 +584,14 @@ export default function CustomersPage() {
                                             <span className="font-medium text-gray-700">{cat.name}</span>
                                             <button
                                                 onClick={async () => {
-                                                    if (confirm('Bu kategoriyi silmek istediğinize emin misiniz?')) {
+                                                    showConfirm('Bu kategoriyi silmek istediğinize emin misiniz?', async () => {
                                                         try {
                                                             await customerCategoriesAPI.delete(cat.id);
                                                             setCategories(categories.filter(c => c.id !== cat.id));
                                                         } catch (e) {
-                                                            alert('Silinemedi: ' + (e as Error).message);
+                                                            showAlert('Silinemedi: ' + (e as Error).message, 'error');
                                                         }
-                                                    }
+                                                    });
                                                 }}
                                                 className="p-1 text-gray-400 hover:text-red-500 opacity-0 group-hover:opacity-100 transition-opacity"
                                             >

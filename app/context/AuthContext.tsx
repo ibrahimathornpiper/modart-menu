@@ -16,9 +16,7 @@ interface AuthContextType {
     adminUser: User | null;
     adminToken: string | null;
     user: User | null;
-    token: string | null;
-    login: (username: string, password: string) => Promise<boolean>;
-    loginAdmin: (username: string, password: string) => Promise<boolean>;
+    register: (email: string, password: string, name: string, phone: string) => Promise<boolean>;
     logout: () => void;
     logoutAdmin: () => void;
     isAuthenticated: boolean;
@@ -67,10 +65,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
         // Load Customer Session
         const savedToken = localStorage.getItem('token');
-        const savedUser = localStorage.getItem('user');
-        if (savedToken && savedUser && !urlToken) {
+        if (savedToken && !urlToken) {
             setToken(savedToken);
-            setUser(JSON.parse(savedUser));
+            // Refresh profile from server to get latest name/data
+            authAPI.getMe().then(freshUser => {
+                setUser(freshUser);
+                localStorage.setItem('user', JSON.stringify(freshUser));
+            }).catch(() => {
+                // Fallback to saved user if refresh fails
+                const savedUser = localStorage.getItem('user');
+                if (savedUser) setUser(JSON.parse(savedUser));
+            });
         }
     }, []);
 
@@ -97,6 +102,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             return true;
         } catch (error) {
             console.error('Login error:', error);
+            return false;
+        }
+    };
+
+    const register = async (email: string, password: string, name: string, phone: string): Promise<boolean> => {
+        try {
+            const data = await authAPI.register(email, password, email, name, phone);
+            setToken(data.token);
+            setUser(data.user);
+            localStorage.setItem('token', data.token);
+            localStorage.setItem('user', JSON.stringify(data.user));
+            return true;
+        } catch (error) {
+            console.error('Register error:', error);
             return false;
         }
     };
@@ -147,6 +166,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             adminToken,
             login,
             loginAdmin,
+            register,
             logout,
             logoutAdmin,
             isAuthenticated: !!user, // Customer authenticated

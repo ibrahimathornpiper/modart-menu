@@ -5,6 +5,7 @@ import { HiXMark, HiOutlineTrash, HiOutlineShoppingCart, HiOutlinePlus, HiOutlin
 import { useNavigate } from 'react-router';
 import { useTable } from '../context/TableContext';
 import { useAuth } from '../context/AuthContext';
+import { useConfirm } from '../context/ConfirmContext';
 import { requestsAPI, analyticsAPI } from '../services/api';
 
 export function CartDrawer() {
@@ -43,14 +44,16 @@ export function CartDrawer() {
         }
     }, [items.length]); // Optimize: only when item count changes? Or implies cart content change.
 
+    const { showConfirm } = useConfirm();
+
     const handleSubmitOrder = async () => {
         if (items.length === 0) return;
 
         if (!user) {
-            if (confirm('Sipariş vermek için giriş yapmalısınız. Giriş sayfasına yönlendirilsin mi?')) {
+            showConfirm('Sipariş vermek için giriş yapmalısınız. Giriş sayfasına yönlendirilsin mi?', () => {
                 navigate('/login');
                 closeCart();
-            }
+            });
             return;
         }
 
@@ -78,8 +81,8 @@ export function CartDrawer() {
                 discountAmount: 0,
                 status: 'pending',
                 sessionId: sessionId,
-                customerId: user?.username,
-                customerName: user?.username || `Misafir`
+                customerId: user?.email || user?.username,
+                customerName: user?.name || user?.username || `Misafir`
             };
 
             await requestsAPI.create(payload);
@@ -127,7 +130,14 @@ export function CartDrawer() {
                     }`}
             >
                 <div className="p-4 border-b border-brand-secondary flex items-center justify-between bg-brand-cream/50">
-                    <h2 className="text-xl font-bold text-gray-900">Siparişiniz ({items.reduce((a, b) => a + b.quantity, 0)})</h2>
+                    <div>
+                        {user && (
+                            <div className="text-[10px] font-semibold text-brand-primary uppercase tracking-wider mb-0.5">
+                                Hoşgeldiniz, {(user.name || user.username).split('@')[0]}
+                            </div>
+                        )}
+                        <h2 className="text-xl font-bold text-gray-900">Siparişiniz ({items.reduce((a, b) => a + b.quantity, 0)})</h2>
+                    </div>
                     <button
                         onClick={closeCart}
                         className="p-2 hover:bg-black/5 rounded-full transition-colors"

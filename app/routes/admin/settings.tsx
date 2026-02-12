@@ -9,6 +9,7 @@ import {
     HiOutlineXMark
 } from "react-icons/hi2";
 import { usersAPI } from '../../services/api';
+import { useToast } from '../../context/ToastContext';
 
 // Define modules with stable IDs
 const MODULES = [
@@ -27,6 +28,7 @@ const INITIAL_PERMISSIONS = MODULES.reduce((acc, module) => ({
 }), {} as Record<string, { view: boolean; edit: boolean }>);
 
 export default function AccessControlPage() {
+    const { showToast } = useToast();
     const [isAddModalOpen, setIsAddModalOpen] = React.useState(false);
     const [isEditModalOpen, setIsEditModalOpen] = React.useState(false);
     const [isDeleteModalOpen, setIsDeleteModalOpen] = React.useState(false);
@@ -90,13 +92,13 @@ export default function AccessControlPage() {
                 ...newUser,
                 permissions
             });
-            alert(`Kullanıcı oluşturuldu: ${newUser.username}`);
+            showToast(`Kullanıcı oluşturuldu: ${newUser.username}`, 'success');
             setIsAddModalOpen(false);
             setNewUser({ username: '', password: '', role: 'admin' });
             setPermissions(INITIAL_PERMISSIONS);
             loadUsers();
         } catch (error) {
-            alert('Kullanıcı oluşturulamadı: ' + (error as Error).message);
+            showToast('Kullanıcı oluşturulamadı: ' + (error as Error).message, 'error');
         }
     };
 
@@ -125,14 +127,14 @@ export default function AccessControlPage() {
                 password: editingUser.password || undefined,
                 permissions
             });
-            alert(`Kullanıcı güncellendi: ${editingUser.username}`);
+            showToast(`Kullanıcı güncellendi: ${editingUser.username}`, 'success');
             setIsEditModalOpen(false);
             setEditingUser({ id: 0, username: '', password: '' });
             setPermissions(INITIAL_PERMISSIONS);
             loadUsers();
         } catch (error) {
             console.error('Update user error:', error);
-            alert('Kullanıcı güncellenemedi: ' + (error as Error).message);
+            showToast('Kullanıcı güncellenemedi: ' + (error as Error).message, 'error');
         }
     };
 
@@ -146,13 +148,13 @@ export default function AccessControlPage() {
 
         try {
             await usersAPI.delete(userToDelete.id);
-            alert(`Kullanıcı silindi: ${userToDelete.username}`);
+            showToast(`Kullanıcı silindi: ${userToDelete.username}`, 'success');
             setIsDeleteModalOpen(false);
             setUserToDelete(null);
             loadUsers();
         } catch (error) {
             console.error('Delete error details:', error);
-            alert('Silme başarısız: ' + (error as Error).message);
+            showToast('Silme başarısız: ' + (error as Error).message, 'error');
         }
     };
 
