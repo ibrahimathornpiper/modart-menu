@@ -22,10 +22,14 @@ import {
     HiOutlineEnvelope
 } from "react-icons/hi2";
 import { productsAPI, workshopsAPI, customersAPI, stocksAPI, categoriesAPI, type Product, type Workshop, type Customer, type Stock } from '../../services/api';
+import { useToast } from '../../context/ToastContext';
+import { useConfirm } from '../../context/ConfirmContext';
 
 const WEEKDAYS = ['Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt', 'Paz'];
 
 export default function ContentPage() {
+    const { showToast } = useToast();
+    const { showConfirm, showAlert } = useConfirm();
     const [activeTab, setActiveTab] = useState<'menu' | 'workshops' | 'workshopList'>('menu');
     const [selectedCategory, setSelectedCategory] = useState('Tümü');
     const [searchQuery, setSearchQuery] = useState('');
@@ -173,19 +177,39 @@ export default function ContentPage() {
 
         if (!targetId) {
             console.error('No target ID for delete');
-            alert('Silinecek atölye bulunamadı.');
+            showAlert('Silinecek atölye bulunamadı.', 'error');
             return;
         }
 
-        if (!skipConfirm && !confirm('Bu atölyeyi silmek istediğinize emin misiniz?')) {
-            console.log('Delete cancelled by user');
+        if (!skipConfirm) {
+            showConfirm('Bu atölyeyi silmek istediğinize emin misiniz?', async () => {
+                try {
+                    console.log('Sending delete request for:', targetId);
+                    await workshopsAPI.delete(targetId);
+                    showToast('Atölye silindi', 'success');
+
+                    // Reload data
+                    const workshopsData = await workshopsAPI.getAll();
+                    setWorkshops(workshopsData.map(w => ({
+                        ...w,
+                        date: new Date(w.date),
+                        instructor: 'Staff',
+                        registeredUserIds: []
+                    })));
+
+                    setIsWorkshopModalOpen(false);
+                    setEditingWorkshop(null);
+                } catch (error) {
+                    showAlert('Atölye silinemedi: ' + (error as Error).message, 'error');
+                }
+            });
             return;
         }
 
         try {
             console.log('Sending delete request for:', targetId);
             await workshopsAPI.delete(targetId);
-            alert('Atölye silindi');
+            showToast('Atölye silindi', 'success');
 
             // Reload data
             const workshopsData = await workshopsAPI.getAll();
@@ -199,7 +223,7 @@ export default function ContentPage() {
             setIsWorkshopModalOpen(false);
             setEditingWorkshop(null);
         } catch (error) {
-            alert('Atölye silinemedi: ' + (error as Error).message);
+            showAlert('Atölye silinemedi: ' + (error as Error).message, 'error');
         }
     };
 
@@ -221,43 +245,46 @@ export default function ContentPage() {
     };
 
     const handleRemoveRegistration = async (regId: number) => {
-        if (!editingWorkshop || !confirm('Katılımcıyı kaldırmak istediğinize emin misiniz?')) return;
-        try {
-            await workshopsAPI.deleteRegistration(editingWorkshop.id, regId);
-            await loadRegistrations(editingWorkshop.id);
-            // Refresh counts
-            const workshopsData = await workshopsAPI.getAll();
-            setWorkshops(workshopsData.map(w => ({
-                ...w,
-                date: new Date(w.date),
-                instructor: 'Staff',
-                registeredUserIds: []
-            })));
-        } catch (error) {
-            alert('Kaldırma işlemi başarısız: ' + (error as Error).message);
-        }
+        if (!editingWorkshop) return;
+        showConfirm('Katılımcıyı kaldırmak istediğinize emin misiniz?', async () => {
+            try {
+                await workshopsAPI.deleteRegistration(editingWorkshop.id, regId);
+                await loadRegistrations(editingWorkshop.id);
+                // Refresh counts
+                const workshopsData = await workshopsAPI.getAll();
+                setWorkshops(workshopsData.map(w => ({
+                    ...w,
+                    date: new Date(w.date),
+                    instructor: 'Staff',
+                    registeredUserIds: []
+                })));
+                showToast('Katılımcı kaldırıldı', 'success');
+            } catch (error) {
+                showAlert('Kaldırma işlemi başarısız: ' + (error as Error).message, 'error');
+            }
+        });
     };
 
     const handleBulkRemoveRegistrations = async () => {
         if (!editingWorkshop || selectedRegistrationIds.size === 0) return;
-        if (!confirm(`${selectedRegistrationIds.size} kullanıcıyı kaldırmak istediğinize emin misiniz?`)) return;
-
-        try {
-            await workshopsAPI.bulkDeleteRegistrations(editingWorkshop.id, Array.from(selectedRegistrationIds));
-            await loadRegistrations(editingWorkshop.id);
-            setSelectedRegistrationIds(new Set());
-            // Refresh counts
-            const workshopsData = await workshopsAPI.getAll();
-            setWorkshops(workshopsData.map(w => ({
-                ...w,
-                date: new Date(w.date),
-                instructor: 'Staff',
-                registeredUserIds: []
-            })));
-            alert('Seçilen kullanıcılar kaldırıldı.');
-        } catch (error) {
-            alert('Toplu kaldırma işlemi başarısız: ' + (error as Error).message);
-        }
+        showConfirm(`${selectedRegistrationIds.size} kullanıcıyı kaldırmak istediğinize emin misiniz?`, async () => {
+            try {
+                await workshopsAPI.bulkDeleteRegistrations(editingWorkshop.id, Array.from(selectedRegistrationIds));
+                await loadRegistrations(editingWorkshop.id);
+                setSelectedRegistrationIds(new Set());
+                // Refresh counts
+                const workshopsData = await workshopsAPI.getAll();
+                setWorkshops(workshopsData.map(w => ({
+                    ...w,
+                    date: new Date(w.date),
+                    instructor: 'Staff',
+                    registeredUserIds: []
+                })));
+                showToast('Seçilen kullanıcılar kaldırıldı.', 'success');
+            } catch (error) {
+                showAlert('Toplu kaldırma işlemi başarısız: ' + (error as Error).message, 'error');
+            }
+        });
     };
 
     const toggleRegistrationSelection = (regId: number) => {
@@ -300,7 +327,7 @@ export default function ContentPage() {
             }
         } catch (error) {
             console.error('Upload error:', error);
-            alert('Fotoğraf yüklenemedi: ' + (error as Error).message);
+            showAlert('Fotoğraf yüklenemedi: ' + (error as Error).message, 'error');
         }
     };
 
@@ -309,9 +336,10 @@ export default function ContentPage() {
             await workshopsAPI.updateRegistration(editingWorkshop.id, regId, { [field]: value });
             // Optimistic update
             setRegistrations(prev => prev.map(r => r.id === regId ? { ...r, [field]: value } : r));
+            showToast('Katılım bilgisi güncellendi', 'success');
         } catch (error) {
             console.error('Failed to update registration', error);
-            alert('Güncelleme başarısız');
+            showAlert('Güncelleme başarısız', 'error');
         }
     };
 
@@ -333,7 +361,7 @@ export default function ContentPage() {
                     type: newWorkshop.type,
                     status: newWorkshop.status
                 });
-                alert('Atölye güncellendi: ' + newWorkshop.title);
+                showToast('Atölye güncellendi: ' + newWorkshop.title, 'success');
             } else {
                 // Create new workshop(s)
                 const baseDate = new Date(newWorkshop.date || selectedDate || new Date());
@@ -383,9 +411,9 @@ export default function ContentPage() {
                 }
 
                 if (count > 1) {
-                    alert(`${count} adet atölye başarıyla oluşturuldu.`);
+                    showToast(`${count} adet atölye başarıyla oluşturuldu.`, 'success');
                 } else {
-                    alert('Yeni atölye oluşturuldu: ' + newWorkshop.title);
+                    showToast('Yeni atölye oluşturuldu: ' + newWorkshop.title, 'success');
                 }
             }
 
@@ -403,7 +431,7 @@ export default function ContentPage() {
             setNewWorkshop({ title: '', date: '', time: '', capacity: '', price: '', description: '', image: '', type: 'standard', status: 'active', frequency: 'once' });
 
         } catch (error) {
-            alert('İşlem başarısız: ' + (error as Error).message);
+            showAlert('İşlem başarısız: ' + (error as Error).message, 'error');
         }
     };
 
@@ -425,7 +453,7 @@ export default function ContentPage() {
                 });
             }
 
-            alert('Katılımcılar başarıyla eklendi.');
+            showToast('Katılımcılar başarıyla eklendi.', 'success');
             setIsAddParticipantModalOpen(false);
             setMultiParticipants([{ name: '', phone: '', email: '' }]);
 
@@ -440,7 +468,7 @@ export default function ContentPage() {
                 })));
             }
         } catch (error) {
-            alert('Katılımcı eklenemedi: ' + (error as Error).message);
+            showAlert('Katılımcı eklenemedi: ' + (error as Error).message, 'error');
         }
     };
 
@@ -460,7 +488,7 @@ export default function ContentPage() {
                 });
             }
 
-            alert(`${selectedCustomerIds.size} katılımcı eklendi.`);
+            showToast(`${selectedCustomerIds.size} katılımcı eklendi.`, 'success');
             setSelectedCustomerIds(new Set());
             setIsUserSelectionModalOpen(false);
             loadRegistrations(editingWorkshop.id);
@@ -473,7 +501,7 @@ export default function ContentPage() {
                 registeredUserIds: []
             })));
         } catch (error) {
-            alert('Ekleme işlemi başarısız: ' + (error as Error).message);
+            showAlert('Ekleme işlemi başarısız: ' + (error as Error).message, 'error');
         }
     };
 
@@ -520,8 +548,10 @@ export default function ContentPage() {
             await loadData();
             setIsAddModalOpen(false);
             setNewItem({ name: '', category: 'Kahve', price: '', description: '', image: '', stockId: '' });
+            showToast('Ürün başarıyla eklendi', 'success');
+
         } catch (error) {
-            alert('Ürün eklenemedi: ' + (error as Error).message);
+            showAlert('Ürün eklenemedi: ' + (error as Error).message, 'error');
         }
     };
 
@@ -532,14 +562,16 @@ export default function ContentPage() {
             await loadData(); // Refresh list
             setIsAddCategoryModalOpen(false);
             setNewCategoryName('');
+            showToast('Kategori eklendi', 'success');
+
         } catch (error) {
-            alert('Kategori eklenemedi: ' + (error as Error).message);
+            showAlert('Kategori eklenemedi: ' + (error as Error).message, 'error');
         }
     };
 
     const handleBulkUpload = () => {
         setIsBulkUploadModalOpen(false);
-        alert('Dosya yükleme işlemi başlatıldı.');
+        showToast('Dosya yükleme işlemi başlatıldı.', 'info');
     };
 
     const handleEditClick = (item: any) => {
@@ -560,8 +592,10 @@ export default function ContentPage() {
             await loadData();
             setIsEditModalOpen(false);
             setEditingItem(null);
+            showToast('Ürün güncellendi', 'success');
+
         } catch (error) {
-            alert('Ürün güncellenemedi: ' + (error as Error).message);
+            showAlert('Ürün güncellenemedi: ' + (error as Error).message, 'error');
         }
     };
 
@@ -576,8 +610,10 @@ export default function ContentPage() {
             await loadData();
             setIsDeleteModalOpen(false);
             setItemToDelete(null);
+            showToast('Ürün silindi', 'success');
+
         } catch (error) {
-            alert('Ürün silinemedi: ' + (error as Error).message);
+            showAlert('Ürün silinemedi: ' + (error as Error).message, 'error');
         }
     };
 
@@ -1302,7 +1338,7 @@ export default function ContentPage() {
                                                             <HiOutlinePencilSquare className="w-4 h-4" />
                                                         </button>
                                                         <button
-                                                            onClick={() => handleDeleteWorkshop(workshop.id)}
+                                                            onClick={(e) => { e.stopPropagation(); handleDeleteWorkshop(workshop.id); }}
                                                             className="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
                                                             title="Sil"
                                                         >

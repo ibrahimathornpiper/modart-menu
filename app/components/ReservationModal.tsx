@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { HiOutlineXMark, HiOutlineUsers, HiOutlineUser } from "react-icons/hi2";
+import { useAuth } from '../context/AuthContext';
 
 interface ReservationModalProps {
     isOpen: boolean;
@@ -14,15 +15,17 @@ interface ReservationModalProps {
 }
 
 export function ReservationModal({ isOpen, onClose, onConfirm, workshop }: ReservationModalProps) {
+    const { user } = useAuth();
     const [guestCount, setGuestCount] = useState(1);
     const [guestNames, setGuestNames] = useState<string[]>(['']);
 
     useEffect(() => {
         if (isOpen) {
             setGuestCount(1);
-            setGuestNames(['']);
+            const initialName = user ? (user.name || user.username).split('@')[0] : '';
+            setGuestNames([initialName]);
         }
-    }, [isOpen]);
+    }, [isOpen, user]);
 
     if (!isOpen || !workshop) return null;
 
@@ -66,6 +69,11 @@ export function ReservationModal({ isOpen, onClose, onConfirm, workshop }: Reser
                 {/* Header */}
                 <div className="p-6 border-b border-gray-100 flex justify-between items-center bg-gray-50/50">
                     <div>
+                        {user && (
+                            <div className="text-xs font-semibold text-brand-primary mb-1">
+                                Hoşgeldiniz, {(user.name || user.username).split('@')[0]}
+                            </div>
+                        )}
                         <h3 className="text-xl font-bold text-gray-900">Rezervasyon Yap</h3>
                         <p className="text-sm text-gray-500 line-clamp-1">{workshop.title}</p>
                     </div>

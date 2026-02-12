@@ -1,8 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { HiOutlineMagnifyingGlass, HiOutlineXMark, HiOutlineSparkles, HiOutlinePencilSquare, HiOutlineTrash, HiOutlineUser, HiOutlineShoppingBag, HiOutlineCalendar } from "react-icons/hi2";
 import { customersAPI, workshopsAPI, customerCategoriesAPI, type Customer, type Order, type CustomerCategory } from '../../services/api';
+import { useConfirm } from '../../context/ConfirmContext';
+import { useToast } from '../../context/ToastContext';
+
 
 export default function CustomersPage() {
+    const { showConfirm, showAlert } = useConfirm();
+    const { showToast } = useToast();
+
     const [filter, setFilter] = useState('Tümü');
     const [searchQuery, setSearchQuery] = useState('');
     const [isModalOpen, setIsModalOpen] = useState(false);
@@ -93,8 +99,10 @@ export default function CustomersPage() {
             await loadCustomers();
             setIsModalOpen(false);
             setNewCustomer({ name: '', email: '', phone: '', source: 'Manual' });
+            showToast('Müşteri başarıyla eklendi', 'success');
+
         } catch (error) {
-            alert('Müşteri eklenemedi: ' + (error as Error).message);
+            showAlert('Müşteri eklenemedi: ' + (error as Error).message, 'error');
         }
     };
 
@@ -132,44 +140,52 @@ export default function CustomersPage() {
             await loadCustomers();
             setIsEditModalOpen(false);
             setSelectedCustomer(null);
+            showToast('Müşteri bilgileri güncellendi', 'success');
+
         } catch (error) {
-            alert('Müşteri güncellenemedi: ' + (error as Error).message);
+            showAlert('Müşteri güncellenemedi: ' + (error as Error).message, 'error');
         }
     };
 
     const handleDeleteCustomer = async (id: string) => {
-        if (!confirm('Bu müşteriyi silmek istediğinize emin misiniz?')) return;
+        showConfirm('Bu müşteriyi silmek istediğinize emin misiniz?', async () => {
+            try {
+                await customersAPI.delete(id);
+                await loadCustomers();
+                showToast('Müşteri silindi', 'success');
 
-        try {
-            await customersAPI.delete(id);
-            await loadCustomers();
-        } catch (error) {
-            alert('Müşteri silinemedi: ' + (error as Error).message);
-        }
+            } catch (error) {
+                showAlert('Müşteri silinemedi: ' + (error as Error).message, 'error');
+            }
+        });
     };
 
     const handleTogglePayment = async (workshopId: string, registrationId: number, currentPaidStatus: boolean) => {
-        if (!confirm(currentPaidStatus ? 'Ödeme durumunu "Ödenmedi" olarak değiştirmek istiyor musunuz?' : 'Ödeme durumunu "Ödendi" olarak değiştirmek istiyor musunuz?')) return;
+        showConfirm(
+            currentPaidStatus ? 'Ödeme durumunu "Ödenmedi" olarak değiştirmek istiyor musunuz?' : 'Ödeme durumunu "Ödendi" olarak değiştirmek istiyor musunuz?',
+            async () => {
+                try {
+                    await workshopsAPI.updateRegistration(workshopId, registrationId, {
+                        paid: !currentPaidStatus,
+                        paymentMethod: !currentPaidStatus ? 'Nakit' : undefined // Default to Nakit or clear
+                    });
 
-        try {
-            await workshopsAPI.updateRegistration(workshopId, registrationId, {
-                paid: !currentPaidStatus,
-                paymentMethod: !currentPaidStatus ? 'Nakit' : undefined // Default to Nakit or clear
-            });
+                    // Update local state
+                    setCustomerWorkshops(prev => prev.map(reg => {
+                        if (reg.id === registrationId) {
+                            return { ...reg, paid: !currentPaidStatus };
+                        }
+                        return reg;
+                    }));
 
-            // Update local state
-            setCustomerWorkshops(prev => prev.map(reg => {
-                if (reg.id === registrationId) {
-                    return { ...reg, paid: !currentPaidStatus };
+                    // Refresh customers list to update stats if needed
+                    // await loadCustomers(); 
+                    showToast('Ödeme durumu güncellendi', 'success');
+                } catch (error) {
+                    showAlert('Ödeme durumu güncellenemedi: ' + (error as Error).message, 'error');
                 }
-                return reg;
-            }));
-
-            // Refresh customers list to update stats if needed
-            // await loadCustomers(); 
-        } catch (error) {
-            alert('Ödeme durumu güncellenemedi: ' + (error as Error).message);
-        }
+            }
+        );
     };
 
     const handleToggleAttendance = async (workshopId: string, registrationId: number, currentAttendedStatus: boolean) => {
@@ -185,8 +201,10 @@ export default function CustomersPage() {
                 }
                 return reg;
             }));
+            showToast('Katılım durumu güncellendi', 'success');
+
         } catch (error) {
-            alert('Katılım durumu güncellenemedi: ' + (error as Error).message);
+            showAlert('Katılım durumu güncellenemedi: ' + (error as Error).message, 'error');
         }
     };
 
@@ -210,8 +228,10 @@ export default function CustomersPage() {
             setCategories(updatedCategories);
             setNewCategoryName('');
             setIsCategoryModalOpen(false);
+            showToast('Kategori oluşturuldu', 'success');
+
         } catch (error) {
-            alert('Kategori oluşturulamadı: ' + (error as Error).message);
+            showAlert('Kategori oluşturulamadı: ' + (error as Error).message, 'error');
         }
     };
 
@@ -377,13 +397,13 @@ export default function CustomersPage() {
                                     <td className="px-6 py-4 text-right">
                                         <div className="flex items-center justify-end gap-2">
                                             <button
-                                                onClick={() => handleEditClick(customer)}
+                                                onClick={(e) => { e.stopPropagation(); handleEditClick(customer); }}
                                                 className="p-1 hover:bg-gray-100 rounded cursor-pointer text-gray-500 hover:text-blue-600"
                                             >
                                                 <HiOutlinePencilSquare className="w-4 h-4" />
                                             </button>
                                             <button
-                                                onClick={() => handleDeleteCustomer(customer.id)}
+                                                onClick={(e) => { e.stopPropagation(); handleDeleteCustomer(customer.id); }}
                                                 className="p-1 hover:bg-red-50 rounded cursor-pointer text-gray-500 hover:text-red-600"
                                             >
                                                 <HiOutlineTrash className="w-4 h-4" />
@@ -505,14 +525,14 @@ export default function CustomersPage() {
                                             <span className="font-medium text-gray-700">{cat.name}</span>
                                             <button
                                                 onClick={async () => {
-                                                    if (confirm('Bu kategoriyi silmek istediğinize emin misiniz?')) {
+                                                    showConfirm('Bu kategoriyi silmek istediğinize emin misiniz?', async () => {
                                                         try {
                                                             await customerCategoriesAPI.delete(cat.id);
                                                             setCategories(categories.filter(c => c.id !== cat.id));
                                                         } catch (e) {
-                                                            alert('Silinemedi: ' + (e as Error).message);
+                                                            showAlert('Silinemedi: ' + (e as Error).message, 'error');
                                                         }
-                                                    }
+                                                    });
                                                 }}
                                                 className="p-1 text-gray-400 hover:text-red-500 opacity-0 group-hover:opacity-100 transition-opacity"
                                             >

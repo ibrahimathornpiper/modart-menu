@@ -55,7 +55,8 @@ export function LoginModal({ isOpen, onClose, onSuccess }: LoginModalProps) {
                 setError('Kayıt başarısız. Lütfen bilgilerinizi kontrol edin.');
             }
         } catch (err) {
-            setError('Bir hata oluştu.');
+            setError('Bir hata oluştu.', err);
+            console.log(err)
         } finally {
             setLoading(false);
         }

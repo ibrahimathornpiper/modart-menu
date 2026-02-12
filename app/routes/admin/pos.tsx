@@ -379,6 +379,7 @@ export default function POSPage() {
                 setTables(prev => prev.map(t =>
                     t.id === id ? { ...t, status: 'occupied', startTime: new Date(), items: [], paidItems: [], paidTotal: 0 } : t
                 ));
+                showToast('Masa açıldı', 'success');
             } catch (error) {
                 showToast('Masa açılamadı', 'error');
             }
@@ -557,6 +558,7 @@ export default function POSPage() {
 
         // Sync to backend
         await syncTableItemsToBackend(table.id, table.activeOrderId, newItems);
+        showToast('İndirim uygulandı', 'success');
     };
 
     const removeDiscountFromSelectedItems = async () => {
@@ -587,6 +589,7 @@ export default function POSPage() {
 
         // Sync to backend
         await syncTableItemsToBackend(table.id, table.activeOrderId, newItems);
+        showToast('İndirim kaldırıldı', 'success');
     };
 
     const processPayment = async (method: 'Nakit' | 'Banka Kartı') => {
@@ -638,6 +641,7 @@ export default function POSPage() {
                 setTableToClose(table.id);
                 setCloseTableModalMode('payment_success');
                 setShowCloseTableModal(true);
+                showToast('Ödeme alındı', 'success');
                 await loadData();
             } catch (error) {
                 showToast('Toplu ödeme işlemi başarısız: ' + (error as Error).message, 'error');
@@ -665,7 +669,7 @@ export default function POSPage() {
             await refreshOrdersAndRequests();
             // Force full reload to catch the new order created by acknowledgement
             await loadData();
-
+            showToast('Sipariş onayladı', 'success');
             // UI note: The user will see the items appear in the list.
         } catch (error) {
             showToast('Talep onaylanamadı', 'error');
@@ -699,6 +703,7 @@ export default function POSPage() {
 
         // Sync to backend
         await syncTableItemsToBackend(table.id, table.activeOrderId, newItems);
+        showToast('Ürün eklendi', 'success');
     };
 
     const updateItemQuantity = async (tableId: number, itemId: string, delta: number) => {
@@ -715,6 +720,7 @@ export default function POSPage() {
         setTables(prev => prev.map(t => t.id === tableId ? { ...t, items: newItems } : t));
 
         await syncTableItemsToBackend(tableId, table.activeOrderId, newItems);
+        showToast('Miktar güncellendi', 'success');
     };
 
     // Helper to sync changes to backend
@@ -766,6 +772,7 @@ export default function POSPage() {
         // Optimistically update
         setTables(prev => prev.map(t => t.id === selectedTable.id ? { ...t, items: newItems } : t));
         syncTableItemsToBackend(selectedTable.id, selectedTable.activeOrderId, newItems);
+        showToast('İkram durumu güncellendi', 'success');
     };
 
     const handleRemoveItem = (uniqueId: string) => {
@@ -778,6 +785,7 @@ export default function POSPage() {
 
                 setTables(prev => prev.map(t => t.id === selectedTable.id ? { ...t, items: newItems } : t));
                 syncTableItemsToBackend(selectedTable.id, selectedTable.activeOrderId, newItems);
+                showToast('Ürün silindi', 'success');
             }
         );
     };
@@ -1842,6 +1850,7 @@ export default function POSPage() {
                                                         t.id === id ? { ...t, status: 'empty', items: [], paidItems: [], paidTotal: 0, startTime: undefined, alert: undefined, activeOrderId: undefined, pendingRequests: [] } : t
                                                     ));
                                                     setSelectedTableId(null);
+                                                    showToast('Masa kapatıldı', 'success');
                                                 } catch (e) {
                                                     showToast('Masa kapatılamadı', 'error');
                                                 }
@@ -1907,6 +1916,7 @@ export default function POSPage() {
                                                         t.id === id ? { ...t, status: 'empty', items: [], paidItems: [], paidTotal: 0, startTime: undefined, alert: undefined, activeOrderId: undefined, pendingRequests: [] } : t
                                                     ));
                                                     setSelectedTableId(null);
+                                                    showToast('Masa kapatıldı', 'success');
                                                 } catch (e) {
                                                     showToast('Masa kapatılamadı', 'error');
                                                 }

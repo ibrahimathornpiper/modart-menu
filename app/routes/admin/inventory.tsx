@@ -65,6 +65,7 @@ export default function InventoryPage() {
             await loadStocks();
             setIsAddModalOpen(false);
             setNewItem({ name: '', group: 'Kafe Ürünleri', unit: 'Adet', stock: '', minStock: '', price: '' });
+            showToast('Ürün başarıyla eklendi', 'success');
         } catch (error) {
             showToast('Ürün eklenemedi: ' + (error as Error).message, 'error');
         }
@@ -85,6 +86,7 @@ export default function InventoryPage() {
             });
             await loadStocks();
             setEditingStock(null);
+            showToast('Ürün başarıyla güncellendi', 'success');
         } catch (error) {
             showToast('Ürün güncellenemedi: ' + (error as Error).message, 'error');
         }

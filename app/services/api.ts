@@ -472,11 +472,11 @@ export const authAPI = {
 
         return response.json();
     },
-    register: async (username: string, password: string, email?: string, name?: string) => {
+    register: async (username: string, password: string, email?: string, name?: string, phone?: string) => {
         const response = await fetch(`${API_BASE}/api/auth/register`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ username, password, email, name }),
+            body: JSON.stringify({ username, password, email, name, phone }),
         });
 
         if (!response.ok) {
@@ -486,6 +486,24 @@ export const authAPI = {
 
         return response.json();
     },
+    getMe: async () => {
+        const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
+        if (!token) throw new Error('No token found');
+
+        const response = await fetch(`${API_BASE}/api/auth/me`, {
+            method: 'GET',
+            headers: {
+                'Authorization': `Bearer ${token}`,
+                'Content-Type': 'application/json'
+            },
+        });
+
+        if (!response.ok) {
+            throw new Error('Failed to fetch user profile');
+        }
+
+        return response.json();
+    }
 };
 
 // ============ FILE UPLOAD ============

@@ -6,7 +6,7 @@ import { FiCoffee } from "react-icons/fi";
 import { LoginModal } from './LoginModal';
 
 export function LoyaltyBanner() {
-    const { isAuthenticated } = useAuth();
+    const { isAuthenticated, user } = useAuth();
     const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
 
     return (
@@ -17,9 +17,12 @@ export function LoyaltyBanner() {
 
                 {isAuthenticated ? (
                     <div>
-                        <div className="flex items-center justify-center gap-2 mb-3">
-                            <HiOutlineShoppingBag className="w-6 h-6 text-brand-primary" />
-                            <h2 className="text-xl font-bold text-gray-900">Mevcut Mody'niz</h2>
+                        <div className="flex flex-col items-center justify-center gap-1 mb-4">
+                            <span className="text-brand-primary font-medium text-sm">Hoşgeldiniz, {(user?.name || user?.username || '').split('@')[0]}</span>
+                            <div className="flex items-center gap-2">
+                                <HiOutlineShoppingBag className="w-6 h-6 text-brand-primary" />
+                                <h2 className="text-xl font-bold text-gray-900">Mevcut Mody'niz</h2>
+                            </div>
                         </div>
 
                         <div className="flex justify-center gap-2 md:gap-4">
