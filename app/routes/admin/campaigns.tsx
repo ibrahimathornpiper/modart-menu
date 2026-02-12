@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { HiOutlinePlus, HiOutlineTag, HiOutlinePencilSquare, HiOutlineTrash, HiOutlineXMark, HiOutlineUserGroup, HiOutlineMagnifyingGlass } from "react-icons/hi2";
-import { campaignsAPI, customersAPI, type Campaign, type Customer } from '../../services/api';
+import { campaignsAPI, customersAPI, categoriesAPI as productCategoriesAPI, customerCategoriesAPI, type Campaign, type Customer, type Category, type CustomerCategory } from '../../services/api';
 import { useToast } from '../../context/ToastContext';
 import { useConfirm } from '../../context/ConfirmContext';
 
@@ -12,6 +12,8 @@ export default function CampaignsPage() {
     const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
     const [editingCampaign, setEditingCampaign] = useState<Campaign | null>(null);
     const [customers, setCustomers] = useState<Customer[]>([]);
+    const [categories, setCategories] = useState<Category[]>([]);
+    const [crmCategories, setCrmCategories] = useState<CustomerCategory[]>([]);
     const [userSearchQuery, setUserSearchQuery] = useState('');
     const [showUserResults, setShowUserResults] = useState(false);
 
@@ -38,12 +40,16 @@ export default function CampaignsPage() {
 
     const loadCampaigns = async () => {
         try {
-            const [campaignsData, customersData] = await Promise.all([
+            const [campaignsData, customersData, categoriesData, crmCategoriesData] = await Promise.all([
                 campaignsAPI.getAll(),
-                customersAPI.getAll()
+                customersAPI.getAll(),
+                productCategoriesAPI.getAll(),
+                customerCategoriesAPI.getAll()
             ]);
             setCampaigns(campaignsData);
             setCustomers(customersData);
+            setCategories(categoriesData);
+            setCrmCategories(crmCategoriesData);
         } catch (error) {
             console.error('Failed to load campaigns:', error);
         } finally {
@@ -209,7 +215,7 @@ export default function CampaignsPage() {
             ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                     {campaigns.map(campaign => (
-                        <div key={campaign.id} className={`bg - white rounded - xl border shadow - sm overflow - hidden ${campaign.isActive ? 'border-brand-secondary' : 'border-gray-200 opacity-75'} `}>
+                        <div key={campaign.id} className={`bg-white rounded-xl border shadow-sm overflow-hidden ${campaign.isActive ? 'border-brand-secondary' : 'border-gray-200 opacity-75'}`}>
                             <div className="p-4 border-b border-gray-100 flex justify-between items-start">
                                 <div>
                                     <h3 className="font-bold text-gray-900">{campaign.name}</h3>
@@ -217,7 +223,7 @@ export default function CampaignsPage() {
                                 </div>
                                 <button
                                     onClick={() => toggleCampaignStatus(campaign)}
-                                    className={`px - 2 py - 1 rounded - lg text - xs font - bold transition - all hover: scale - 105 active: scale - 95 cursor - pointer select - none ${campaign.isActive ? 'bg-green-100 text-green-700 hover:bg-green-200' : 'bg-gray-100 text-gray-500 hover:bg-gray-200'} `}
+                                    className={`px-2 py-1 rounded-lg text-xs font-bold transition-all hover:scale-105 active:scale-95 cursor-pointer select-none ${campaign.isActive ? 'bg-green-100 text-green-700 hover:bg-green-200' : 'bg-gray-100 text-gray-500 hover:bg-gray-200'}`}
                                     title={campaign.isActive ? "Pasif yap" : "Aktif yap"}
                                 >
                                     {campaign.isActive ? 'Aktif' : 'Pasif'}
@@ -236,6 +242,12 @@ export default function CampaignsPage() {
                                         <HiOutlineUserGroup className="w-4 h-4" />
                                         <span>{getSegmentLabel(campaign.targetSegment)}</span>
                                     </div>
+                                </div>
+                                <div className="flex justify-between items-center text-sm">
+                                    <span className="text-gray-500">Hedef Kategori</span>
+                                    <span className="font-medium text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-full text-xs">
+                                        {campaign.targetCategory || 'Tümü'}
+                                    </span>
                                 </div>
                                 <div className="flex justify-between items-center text-sm">
                                     <span className="text-gray-500">Min. Tutar</span>
@@ -342,6 +354,22 @@ export default function CampaignsPage() {
                                         <option value="regular">Düzenli Müşteriler</option>
                                         <option value="new">Yeni Müşteriler</option>
                                         <option value="specific">Kişiye Özel</option>
+                                        {crmCategories.map((cat: CustomerCategory) => (
+                                            <option key={cat.id} value={cat.name}>{cat.name}</option>
+                                        ))}
+                                    </select>
+                                </div>
+                                <div>
+                                    <label className="block text-sm font-medium text-gray-700 mb-1">Hedef Kategori</label>
+                                    <select
+                                        className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-primary/50"
+                                        value={formData.targetCategory}
+                                        onChange={(e: React.ChangeEvent<HTMLSelectElement>) => setFormData({ ...formData, targetCategory: e.target.value })}
+                                    >
+                                        <option value="all">Tüm Kategoriler</option>
+                                        {categories.map((cat: Category) => (
+                                            <option key={cat.id} value={cat.name}>{cat.name}</option>
+                                        ))}
                                     </select>
                                 </div>
                                 {formData.targetSegment === 'specific' && (
