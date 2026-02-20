@@ -16,7 +16,8 @@ import {
     HiOutlineBanknotes,
     HiCreditCard,
     HiPrinter,
-    HiGift
+    HiGift,
+    HiOutlineArrowRightOnRectangle
 } from "react-icons/hi2";
 import {
     tablesAPI,
@@ -42,6 +43,7 @@ interface OrderItem {
     quantity: number;
     category: string;
     isIkram?: boolean;
+    addedBy?: string;
 }
 
 interface PaidItem {
@@ -110,6 +112,8 @@ export default function POSPage() {
     const [allDailyOrders, setAllDailyOrders] = useState<Order[]>([]); // All orders for Z-Report
     const [manualPaymentQty, setManualPaymentQty] = useState<string>(''); // Default empty = full pay
 
+    const [isTransferModalOpen, setIsTransferModalOpen] = useState(false);
+    const [itemToTransfer, setItemToTransfer] = useState<{ uniqueId: string, name: string } | null>(null);
 
     // Polling interval ref to clear on unmount
     const pollingRef = useRef<NodeJS.Timeout | null>(null);
@@ -750,6 +754,60 @@ export default function POSPage() {
         } catch (error) {
             console.error('Failed to sync items:', error);
             // Ideally revert optimistic update here on error
+        }
+    };
+
+    const initiateTransfer = (uniqueId: string) => {
+        const table = tables.find(t => t.id === selectedTableId);
+        if (!table) return;
+        const item = table.items.find(i => i.uniqueId === uniqueId);
+        if (item) {
+            setItemToTransfer({ uniqueId: item.uniqueId!, name: item.name });
+            setIsTransferModalOpen(true);
+        }
+    };
+
+    const executeTransfer = async (targetTableId: number) => {
+        if (!selectedTableId || !itemToTransfer || !itemToTransfer.uniqueId) return;
+
+        const sourceTable = tables.find(t => t.id === selectedTableId);
+        let targetTable = tables.find(t => t.id === targetTableId);
+
+        if (!sourceTable || !targetTable) return;
+
+        const itemToTransferObj = sourceTable.items.find(i => i.uniqueId === itemToTransfer.uniqueId);
+        if (!itemToTransferObj) return;
+
+        if (targetTable.status === 'empty') {
+            try {
+                await tablesAPI.activate(targetTableId);
+                targetTable = { ...targetTable, status: 'occupied', startTime: new Date() };
+            } catch (e) {
+                showToast('Hedef masa açılamadı', 'error');
+                return;
+            }
+        }
+
+        const updatedSourceItems = sourceTable.items.filter(i => i.uniqueId !== itemToTransfer.uniqueId);
+        const updatedTargetItems = [...targetTable.items, itemToTransferObj];
+
+        setIsTransferModalOpen(false);
+        setItemToTransfer(null);
+
+        setTables(prev => prev.map(t => {
+            if (t.id === selectedTableId) return { ...t, items: updatedSourceItems };
+            if (t.id === targetTableId) return { ...t, items: updatedTargetItems, status: targetTable.status, startTime: targetTable.startTime };
+            return t;
+        }));
+
+        try {
+            await Promise.all([
+                syncTableItemsToBackend(sourceTable.id, sourceTable.activeOrderId, updatedSourceItems),
+                syncTableItemsToBackend(targetTable.id, targetTable.activeOrderId, updatedTargetItems)
+            ]);
+            showToast('Ürün başarıyla aktarıldı', 'success');
+        } catch (e) {
+            showToast('Aktarım sırasında hata oluştu', 'error');
         }
     };
 
@@ -1448,15 +1506,15 @@ export default function POSPage() {
                                                 return (
                                                     <div
                                                         key={item.renderKey}
-                                                        className={`flex items-center justify-between p-3 bg-white border rounded-xl shadow-sm transition-all cursor-pointer ${item.uniqueId && selectedItemIds.has(item.uniqueId)
+                                                        className={`flex items-center justify-between p-2 bg-white border rounded-lg shadow-sm transition-all cursor-pointer ${item.uniqueId && selectedItemIds.has(item.uniqueId)
                                                             ? 'border-brand-primary bg-brand-primary/5 ring-1 ring-brand-primary/20'
                                                             : 'border-gray-100 hover:border-gray-200'
                                                             }`}
                                                         onClick={() => item.uniqueId && toggleItemSelection(item.uniqueId, item.quantity)}
                                                     >
-                                                        <div className="flex items-center gap-3">
+                                                        <div className="flex items-center gap-2">
                                                             {/* Checkbox */}
-                                                            <div className={`w-5 h-5 rounded border-2 flex items-center justify-center transition-colors ${item.uniqueId && selectedItemIds.has(item.uniqueId)
+                                                            <div className={`w-4 h-4 rounded border-2 flex items-center justify-center transition-colors ${item.uniqueId && selectedItemIds.has(item.uniqueId)
                                                                 ? 'bg-brand-primary border-brand-primary'
                                                                 : 'border-gray-300 hover:border-gray-400'
                                                                 }`}>
@@ -1465,31 +1523,41 @@ export default function POSPage() {
                                                                 )}
                                                             </div>
                                                             <div>
-                                                                <div className="flex items-center gap-2">
-                                                                    <div className="font-bold text-gray-900">{item.name}</div>
+                                                                <div className="flex items-center gap-1.5">
+                                                                    <div className="font-bold text-sm text-gray-900">{item.name}</div>
                                                                     {(item as any).addedBy && (item as any).addedBy !== 'Misafir' && (
-                                                                        <span className="text-[10px] bg-brand-primary/10 text-brand-primary px-1.5 py-0.5 rounded font-bold uppercase">
+                                                                        <span className="text-[9px] bg-brand-primary/10 text-brand-primary px-1 py-0.5 rounded font-bold uppercase">
                                                                             {(item as any).addedBy.split(' ')[0]}
                                                                         </span>
                                                                     )}
                                                                 </div>
-                                                                <div className="text-xs text-brand-primary font-medium flex items-center gap-1">
+                                                                <div className="text-[11px] text-brand-primary font-medium flex items-center gap-1">
                                                                     {item.originalPrice && item.originalPrice !== item.price && (
-                                                                        <span className="text-[10px] text-gray-400 line-through">₺{item.originalPrice}</span>
+                                                                        <span className="text-[9px] text-gray-400 line-through">₺{item.originalPrice}</span>
                                                                     )}
                                                                     <span>₺{item.price}</span>
                                                                 </div>
                                                             </div>
                                                         </div>
 
-                                                        <div className="flex items-center gap-2">
-                                                            <div className="flex items-center gap-1 mr-2">
+                                                        <div className="flex items-center gap-1">
+                                                            <div className="flex items-center gap-0.5 mr-1">
+                                                                <button
+                                                                    onClick={(e) => {
+                                                                        e.stopPropagation();
+                                                                        item.uniqueId && initiateTransfer(item.uniqueId);
+                                                                    }}
+                                                                    className="p-1.5 rounded-md text-gray-400 hover:bg-blue-50 hover:text-blue-600 transition-colors"
+                                                                    title="Başka Masaya Aktar"
+                                                                >
+                                                                    <HiOutlineArrowRightOnRectangle className="w-4 h-4" />
+                                                                </button>
                                                                 <button
                                                                     onClick={(e) => {
                                                                         e.stopPropagation();
                                                                         item.uniqueId && handleToggleIkram(item.uniqueId);
                                                                     }}
-                                                                    className={`p-1.5 rounded-lg transition-colors ${item.isIkram
+                                                                    className={`p-1.5 rounded-md transition-colors ${item.isIkram
                                                                         ? 'bg-orange-100 text-orange-600 hover:bg-orange-200'
                                                                         : 'text-gray-400 hover:bg-gray-100 hover:text-gray-600'
                                                                         }`}
@@ -1502,15 +1570,15 @@ export default function POSPage() {
                                                                         e.stopPropagation();
                                                                         item.uniqueId && handleRemoveItem(item.uniqueId);
                                                                     }}
-                                                                    className="p-1.5 rounded-lg text-gray-400 hover:bg-red-50 hover:text-red-600 transition-colors"
+                                                                    className="p-1.5 rounded-md text-gray-400 hover:bg-red-50 hover:text-red-600 transition-colors"
                                                                     title="Sil"
                                                                 >
                                                                     <HiOutlineTrash className="w-4 h-4" />
                                                                 </button>
                                                             </div>
-                                                            <span className="font-bold text-gray-900 min-w-[60px] text-right">
+                                                            <span className="font-bold text-sm text-gray-900 min-w-[50px] text-right">
                                                                 {item.isIkram ? (
-                                                                    <span className="text-orange-600">İKRAM</span>
+                                                                    <span className="text-orange-600 text-xs">İKRAM</span>
                                                                 ) : (
                                                                     `₺${item.price * currentPayQty}`
                                                                 )}
@@ -2154,6 +2222,53 @@ export default function POSPage() {
                     </div>
                 </div>
             )}
-        </div >
+
+            {/* Item Transfer Modal */}
+            {isTransferModalOpen && itemToTransfer && selectedTableId && (
+                <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-in fade-in duration-200">
+                    <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden animate-in zoom-in-95 duration-200">
+                        <div className="p-6 border-b border-gray-100 flex items-center justify-between bg-gray-50">
+                            <div>
+                                <h3 className="text-xl font-bold text-gray-900 flex items-center gap-2">
+                                    <HiOutlineArrowRightOnRectangle className="w-6 h-6 text-blue-600" />
+                                    Ürün Aktar
+                                </h3>
+                                <p className="text-sm text-gray-500 mt-1">
+                                    <span className="font-bold text-gray-800">{itemToTransfer.name}</span> ürününü hangi masaya aktarmak istiyorsunuz?
+                                </p>
+                            </div>
+                            <button
+                                onClick={() => { setIsTransferModalOpen(false); setItemToTransfer(null); }}
+                                className="p-2 hover:bg-gray-200 rounded-full transition-colors"
+                            >
+                                <HiXMark className="w-6 h-6 text-gray-500" />
+                            </button>
+                        </div>
+                        <div className="p-6 bg-white overflow-y-auto max-h-[60vh]">
+                            <h4 className="text-sm font-bold text-gray-400 uppercase tracking-wider mb-4">Hedef Masa Seçin</h4>
+                            <div className="grid grid-cols-3 sm:grid-cols-4 gap-3">
+                                {tables.filter(t => t.id !== selectedTableId && t.id < 1000).map(table => (
+                                    <button
+                                        key={table.id}
+                                        onClick={() => executeTransfer(table.id)}
+                                        className={`p-3 rounded-xl border-2 flex flex-col items-center justify-center gap-1 transition-all ${table.status === 'occupied'
+                                            ? 'border-brand-primary bg-brand-primary/5 hover:bg-brand-primary/10'
+                                            : 'border-gray-200 hover:border-gray-300 bg-gray-50'
+                                            }`}
+                                    >
+                                        <span className={`font-bold ${table.status === 'occupied' ? 'text-brand-primary' : 'text-gray-600'}`}>
+                                            Masa {table.id}
+                                        </span>
+                                        <span className="text-[10px] text-gray-400 uppercase">
+                                            {table.status === 'occupied' ? 'Açık' : 'Boş'}
+                                        </span>
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            )}
+        </div>
     );
 }
