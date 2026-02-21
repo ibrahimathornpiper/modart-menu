@@ -114,7 +114,6 @@ export default function POSPage() {
     const [manualPaymentQty, setManualPaymentQty] = useState<string>(''); // Default empty = full pay
 
     const [isTransferModalOpen, setIsTransferModalOpen] = useState(false);
-    const [itemToTransfer, setItemToTransfer] = useState<{ uniqueId: string, name: string } | null>(null);
 
     // Polling interval ref to clear on unmount
     const pollingRef = useRef<NodeJS.Timeout | null>(null);
@@ -768,26 +767,24 @@ export default function POSPage() {
         }
     };
 
-    const initiateTransfer = (uniqueId: string) => {
-        const table = tables.find(t => t.id === selectedTableId);
-        if (!table) return;
-        const item = table.items.find(i => i.uniqueId === uniqueId);
-        if (item) {
-            setItemToTransfer({ uniqueId: item.uniqueId!, name: item.name });
-            setIsTransferModalOpen(true);
+    const initiateTransfer = () => {
+        if (!selectedTableId || selectedItemIds.size === 0) {
+            showToast('Lütfen aktarılacak ürünleri seçin.', 'info');
+            return;
         }
+        setIsTransferModalOpen(true);
     };
 
     const executeTransfer = async (targetTableId: number) => {
-        if (!selectedTableId || !itemToTransfer || !itemToTransfer.uniqueId) return;
+        if (!selectedTableId || selectedItemIds.size === 0) return;
 
         const sourceTable = tables.find(t => t.id === selectedTableId);
         let targetTable = tables.find(t => t.id === targetTableId);
 
         if (!sourceTable || !targetTable) return;
 
-        const itemToTransferObj = sourceTable.items.find(i => i.uniqueId === itemToTransfer.uniqueId);
-        if (!itemToTransferObj) return;
+        const itemsToTransferObj = sourceTable.items.filter(i => i.uniqueId && selectedItemIds.has(i.uniqueId));
+        if (itemsToTransferObj.length === 0) return;
 
         if (targetTable.status === 'empty') {
             try {
@@ -799,11 +796,12 @@ export default function POSPage() {
             }
         }
 
-        const updatedSourceItems = sourceTable.items.filter(i => i.uniqueId !== itemToTransfer.uniqueId);
-        const updatedTargetItems = [...targetTable.items, itemToTransferObj];
+        const updatedSourceItems = sourceTable.items.filter(i => !(i.uniqueId && selectedItemIds.has(i.uniqueId)));
+        const updatedTargetItems = [...targetTable.items, ...itemsToTransferObj];
 
         setIsTransferModalOpen(false);
-        setItemToTransfer(null);
+        setSelectedItemIds(new Set()); // clear selection
+        setPaymentQuantities({});
 
         setTables(prev => prev.map(t => {
             if (t.id === selectedTableId) return { ...t, items: updatedSourceItems };
@@ -816,7 +814,7 @@ export default function POSPage() {
                 syncTableItemsToBackend(sourceTable.id, sourceTable.activeOrderId, updatedSourceItems),
                 syncTableItemsToBackend(targetTable.id, targetTable.activeOrderId, updatedTargetItems)
             ]);
-            showToast('Ürün başarıyla aktarıldı', 'success');
+            showToast('Ürünler başarıyla aktarıldı', 'success');
         } catch (e) {
             showToast('Aktarım sırasında hata oluştu', 'error');
         }
@@ -1556,16 +1554,6 @@ export default function POSPage() {
                                                                 <button
                                                                     onClick={(e) => {
                                                                         e.stopPropagation();
-                                                                        item.uniqueId && initiateTransfer(item.uniqueId);
-                                                                    }}
-                                                                    className="p-1.5 rounded-md text-gray-400 hover:bg-blue-50 hover:text-blue-600 transition-colors"
-                                                                    title="Başka Masaya Aktar"
-                                                                >
-                                                                    <HiOutlineArrowRightOnRectangle className="w-4 h-4" />
-                                                                </button>
-                                                                <button
-                                                                    onClick={(e) => {
-                                                                        e.stopPropagation();
                                                                         item.uniqueId && handleToggleIkram(item.uniqueId);
                                                                     }}
                                                                     className={`p-1.5 rounded-md transition-colors ${item.isIkram
@@ -1644,7 +1632,7 @@ export default function POSPage() {
                                     {/* Aksiyon Butonları */}
                                     <div className="space-y-3">
                                         {/* Seçili Ürün İşlemleri - Yan yana */}
-                                        <div className="grid grid-cols-3 gap-2">
+                                        <div className="grid grid-cols-2 gap-2">
                                             <button
                                                 onClick={initiatePaySelectedItems}
                                                 disabled={selectedItemIds.size === 0 || payingSelected}
@@ -1655,6 +1643,18 @@ export default function POSPage() {
                                             >
                                                 <HiOutlineCurrencyDollar className="w-5 h-5" />
                                                 {payingSelected ? 'Ödeniyor...' : 'Seçileni Öde'}
+                                            </button>
+
+                                            <button
+                                                onClick={initiateTransfer}
+                                                disabled={selectedItemIds.size === 0 || payingSelected}
+                                                className={`py-3 px-1 text-xs font-bold rounded-xl transition-all flex flex-col items-center justify-center gap-1 border-2 ${selectedItemIds.size > 0
+                                                    ? 'border-blue-400 text-blue-500 bg-blue-50 hover:bg-blue-100'
+                                                    : 'border-gray-100 text-gray-300 cursor-not-allowed'
+                                                    }`}
+                                            >
+                                                <HiOutlineArrowRightOnRectangle className="w-5 h-5" />
+                                                Seçileni Aktar
                                             </button>
 
                                             <button
@@ -2265,7 +2265,7 @@ export default function POSPage() {
             )}
 
             {/* Item Transfer Modal */}
-            {isTransferModalOpen && itemToTransfer && selectedTableId && (
+            {isTransferModalOpen && selectedItemIds.size > 0 && selectedTableId && (
                 <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-in fade-in duration-200">
                     <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden animate-in zoom-in-95 duration-200">
                         <div className="p-6 border-b border-gray-100 flex items-center justify-between bg-gray-50">
@@ -2275,11 +2275,11 @@ export default function POSPage() {
                                     Ürün Aktar
                                 </h3>
                                 <p className="text-sm text-gray-500 mt-1">
-                                    <span className="font-bold text-gray-800">{itemToTransfer.name}</span> ürününü hangi masaya aktarmak istiyorsunuz?
+                                    <span className="font-bold text-gray-800">{selectedItemIds.size}</span> adet ürünü hangi masaya aktarmak istiyorsunuz?
                                 </p>
                             </div>
                             <button
-                                onClick={() => { setIsTransferModalOpen(false); setItemToTransfer(null); }}
+                                onClick={() => { setIsTransferModalOpen(false); }}
                                 className="p-2 hover:bg-gray-200 rounded-full transition-colors"
                             >
                                 <HiXMark className="w-6 h-6 text-gray-500" />
