@@ -106,6 +106,7 @@ export default function POSPage() {
     // Discount State
     const [showDiscountModal, setShowDiscountModal] = useState(false);
     const [discountRate, setDiscountRate] = useState<string>('');
+    const [discountType, setDiscountType] = useState<'rate' | 'amount'>('rate');
 
 
     // Takeaway State
@@ -522,13 +523,18 @@ export default function POSPage() {
             return;
         }
         setDiscountRate('');
+        setDiscountType('rate');
         setShowDiscountModal(true);
     };
 
     const applyDiscount = async () => {
         if (!selectedTable || !discountRate) return;
-        const rate = parseFloat(discountRate);
-        if (isNaN(rate) || rate < 0 || rate > 100) {
+        const discountValue = parseFloat(discountRate);
+        if (isNaN(discountValue) || discountValue < 0) {
+            showToast('Geçerli bir indirim değeri giriniz.', 'info');
+            return;
+        }
+        if (discountType === 'rate' && discountValue > 100) {
             showToast('Geçerli bir indirim oranı giriniz (0-100).', 'info');
             return;
         }
@@ -544,8 +550,13 @@ export default function POSPage() {
                 // If originalPrice is not set, we should set it now to preserve the base price
                 const originalPrice = item.originalPrice !== undefined ? item.originalPrice : item.price;
 
-                const discountMultiplier = (100 - rate) / 100;
-                const newPrice = Math.round(originalPrice * discountMultiplier * 100) / 100;
+                let newPrice;
+                if (discountType === 'rate') {
+                    const discountMultiplier = (100 - discountValue) / 100;
+                    newPrice = Math.round(originalPrice * discountMultiplier * 100) / 100;
+                } else {
+                    newPrice = Math.round(Math.max(0, originalPrice - discountValue) * 100) / 100;
+                }
 
                 return {
                     ...item,
@@ -2054,35 +2065,65 @@ export default function POSPage() {
                             </div>
                             <h3 className="text-xl font-bold text-gray-900 mb-1">İndirim Uygula</h3>
                             <p className="text-gray-500 text-sm">
-                                Seçili {selectedItemIds.size} ürüne uygulanacak indirim oranı (%)
+                                Seçili {selectedItemIds.size} ürüne uygulanacak indirim türü ve değeri
                             </p>
                         </div>
                         <div className="p-6 space-y-4">
+                            {/* Toggle Switch */}
+                            <div className="flex bg-gray-100 p-1 rounded-xl">
+                                <button
+                                    onClick={() => setDiscountType('rate')}
+                                    className={`flex-1 py-2 text-sm font-bold rounded-lg transition-colors ${discountType === 'rate' ? 'bg-white shadow text-gray-900' : 'text-gray-500 hover:text-gray-700'}`}
+                                >
+                                    Oran (%)
+                                </button>
+                                <button
+                                    onClick={() => setDiscountType('amount')}
+                                    className={`flex-1 py-2 text-sm font-bold rounded-lg transition-colors ${discountType === 'amount' ? 'bg-white shadow text-gray-900' : 'text-gray-500 hover:text-gray-700'}`}
+                                >
+                                    Tutar (₺)
+                                </button>
+                            </div>
+
                             <div>
-                                <label className="block text-sm font-bold text-gray-700 mb-2">İndirim Oranı (%)</label>
+                                <label className="block text-sm font-bold text-gray-700 mb-2">
+                                    {discountType === 'rate' ? 'İndirim Oranı (%)' : 'İndirim Tutarı (₺)'}
+                                </label>
                                 <input
                                     type="number"
                                     min="0"
-                                    max="100"
+                                    max={discountType === 'rate' ? "100" : undefined}
                                     value={discountRate}
                                     onChange={(e) => setDiscountRate(e.target.value)}
-                                    placeholder="Örn: 10"
+                                    placeholder={discountType === 'rate' ? "Örn: 10" : "Örn: 50"}
                                     className="w-full px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl font-bold text-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500 outline-none transition-all placeholder:font-normal"
                                     autoFocus
                                 />
                             </div>
 
-                            {/* Quick Percentages */}
+                            {/* Quick Values */}
                             <div className="flex gap-2 justify-center">
-                                {[10, 20, 50].map(pct => (
-                                    <button
-                                        key={pct}
-                                        onClick={() => setDiscountRate(pct.toString())}
-                                        className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 rounded-lg text-sm font-bold text-gray-600 transition-colors"
-                                    >
-                                        %{pct}
-                                    </button>
-                                ))}
+                                {discountType === 'rate' ? (
+                                    [10, 20, 50].map(val => (
+                                        <button
+                                            key={val}
+                                            onClick={() => setDiscountRate(val.toString())}
+                                            className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 rounded-lg text-sm font-bold text-gray-600 transition-colors"
+                                        >
+                                            %{val}
+                                        </button>
+                                    ))
+                                ) : (
+                                    [10, 50, 100].map(val => (
+                                        <button
+                                            key={val}
+                                            onClick={() => setDiscountRate(val.toString())}
+                                            className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 rounded-lg text-sm font-bold text-gray-600 transition-colors"
+                                        >
+                                            ₺{val}
+                                        </button>
+                                    ))
+                                )}
                             </div>
                         </div>
                         <div className="p-4 bg-gray-50 border-t border-gray-100 flex gap-3">
