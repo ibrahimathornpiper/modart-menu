@@ -17,7 +17,9 @@ import {
     HiCreditCard,
     HiPrinter,
     HiGift,
-    HiOutlineArrowRightOnRectangle
+    HiOutlineArrowRightOnRectangle,
+    HiChevronDown,
+    HiOutlineMagnifyingGlass
 } from "react-icons/hi2";
 import {
     tablesAPI,
@@ -77,6 +79,7 @@ export default function POSPage() {
     const [alphabeticalProducts, setAlphabeticalProducts] = useState<Product[]>([]);
     const [products, setProducts] = useState<Product[]>([]);
     const [searchTerm, setSearchTerm] = useState("");
+    const [posCategory, setPosCategory] = useState("Tümü");
     const [selectedTableId, setSelectedTableId] = useState<number | null>(null);
     const [showProductSelector, setShowProductSelector] = useState(false);
     const [loading, setLoading] = useState(true);
@@ -106,6 +109,7 @@ export default function POSPage() {
     // Discount State
     const [showDiscountModal, setShowDiscountModal] = useState(false);
     const [discountRate, setDiscountRate] = useState<string>('');
+    const [discountType, setDiscountType] = useState<'rate' | 'amount'>('rate');
 
 
     // Takeaway State
@@ -113,7 +117,6 @@ export default function POSPage() {
     const [manualPaymentQty, setManualPaymentQty] = useState<string>(''); // Default empty = full pay
 
     const [isTransferModalOpen, setIsTransferModalOpen] = useState(false);
-    const [itemToTransfer, setItemToTransfer] = useState<{ uniqueId: string, name: string } | null>(null);
 
     // Polling interval ref to clear on unmount
     const pollingRef = useRef<NodeJS.Timeout | null>(null);
@@ -522,13 +525,18 @@ export default function POSPage() {
             return;
         }
         setDiscountRate('');
+        setDiscountType('rate');
         setShowDiscountModal(true);
     };
 
     const applyDiscount = async () => {
         if (!selectedTable || !discountRate) return;
-        const rate = parseFloat(discountRate);
-        if (isNaN(rate) || rate < 0 || rate > 100) {
+        const discountValue = parseFloat(discountRate);
+        if (isNaN(discountValue) || discountValue < 0) {
+            showToast('Geçerli bir indirim değeri giriniz.', 'info');
+            return;
+        }
+        if (discountType === 'rate' && discountValue > 100) {
             showToast('Geçerli bir indirim oranı giriniz (0-100).', 'info');
             return;
         }
@@ -544,8 +552,13 @@ export default function POSPage() {
                 // If originalPrice is not set, we should set it now to preserve the base price
                 const originalPrice = item.originalPrice !== undefined ? item.originalPrice : item.price;
 
-                const discountMultiplier = (100 - rate) / 100;
-                const newPrice = Math.round(originalPrice * discountMultiplier * 100) / 100;
+                let newPrice;
+                if (discountType === 'rate') {
+                    const discountMultiplier = (100 - discountValue) / 100;
+                    newPrice = Math.round(originalPrice * discountMultiplier * 100) / 100;
+                } else {
+                    newPrice = Math.round(Math.max(0, originalPrice - discountValue) * 100) / 100;
+                }
 
                 return {
                     ...item,
@@ -679,21 +692,17 @@ export default function POSPage() {
             showToast('Talep onaylanamadı', 'error');
         }
     };
-
-    const [isComplimentaryMode, setIsComplimentaryMode] = useState(false);
-
     const addItemToTable = async (product: Product) => {
         if (!selectedTableId) return;
 
         const table = tables.find(t => t.id === selectedTableId);
         if (!table) return;
 
-        // Add as new individual item (no grouping)
         const newItem: OrderItem = {
             id: product.id,
             uniqueId: generateId(),
-            name: isComplimentaryMode ? `${product.name} (İkram)` : product.name,
-            price: isComplimentaryMode ? 0 : product.price,
+            name: product.name,
+            price: product.price,
             quantity: 1,
             category: product.category
         };
@@ -703,7 +712,6 @@ export default function POSPage() {
         // Update local state immediately
         setTables(prev => prev.map(t => t.id === selectedTableId ? { ...t, items: newItems } : t));
         setShowProductSelector(false);
-        setIsComplimentaryMode(false); // Reset after adding
 
         // Sync to backend
         await syncTableItemsToBackend(table.id, table.activeOrderId, newItems);
@@ -757,26 +765,24 @@ export default function POSPage() {
         }
     };
 
-    const initiateTransfer = (uniqueId: string) => {
-        const table = tables.find(t => t.id === selectedTableId);
-        if (!table) return;
-        const item = table.items.find(i => i.uniqueId === uniqueId);
-        if (item) {
-            setItemToTransfer({ uniqueId: item.uniqueId!, name: item.name });
-            setIsTransferModalOpen(true);
+    const initiateTransfer = () => {
+        if (!selectedTableId || selectedItemIds.size === 0) {
+            showToast('Lütfen aktarılacak ürünleri seçin.', 'info');
+            return;
         }
+        setIsTransferModalOpen(true);
     };
 
     const executeTransfer = async (targetTableId: number) => {
-        if (!selectedTableId || !itemToTransfer || !itemToTransfer.uniqueId) return;
+        if (!selectedTableId || selectedItemIds.size === 0) return;
 
         const sourceTable = tables.find(t => t.id === selectedTableId);
         let targetTable = tables.find(t => t.id === targetTableId);
 
         if (!sourceTable || !targetTable) return;
 
-        const itemToTransferObj = sourceTable.items.find(i => i.uniqueId === itemToTransfer.uniqueId);
-        if (!itemToTransferObj) return;
+        const itemsToTransferObj = sourceTable.items.filter(i => i.uniqueId && selectedItemIds.has(i.uniqueId));
+        if (itemsToTransferObj.length === 0) return;
 
         if (targetTable.status === 'empty') {
             try {
@@ -788,11 +794,12 @@ export default function POSPage() {
             }
         }
 
-        const updatedSourceItems = sourceTable.items.filter(i => i.uniqueId !== itemToTransfer.uniqueId);
-        const updatedTargetItems = [...targetTable.items, itemToTransferObj];
+        const updatedSourceItems = sourceTable.items.filter(i => !(i.uniqueId && selectedItemIds.has(i.uniqueId)));
+        const updatedTargetItems = [...targetTable.items, ...itemsToTransferObj];
 
         setIsTransferModalOpen(false);
-        setItemToTransfer(null);
+        setSelectedItemIds(new Set()); // clear selection
+        setPaymentQuantities({});
 
         setTables(prev => prev.map(t => {
             if (t.id === selectedTableId) return { ...t, items: updatedSourceItems };
@@ -805,7 +812,7 @@ export default function POSPage() {
                 syncTableItemsToBackend(sourceTable.id, sourceTable.activeOrderId, updatedSourceItems),
                 syncTableItemsToBackend(targetTable.id, targetTable.activeOrderId, updatedTargetItems)
             ]);
-            showToast('Ürün başarıyla aktarıldı', 'success');
+            showToast('Ürünler başarıyla aktarıldı', 'success');
         } catch (e) {
             showToast('Aktarım sırasında hata oluştu', 'error');
         }
@@ -1545,16 +1552,6 @@ export default function POSPage() {
                                                                 <button
                                                                     onClick={(e) => {
                                                                         e.stopPropagation();
-                                                                        item.uniqueId && initiateTransfer(item.uniqueId);
-                                                                    }}
-                                                                    className="p-1.5 rounded-md text-gray-400 hover:bg-blue-50 hover:text-blue-600 transition-colors"
-                                                                    title="Başka Masaya Aktar"
-                                                                >
-                                                                    <HiOutlineArrowRightOnRectangle className="w-4 h-4" />
-                                                                </button>
-                                                                <button
-                                                                    onClick={(e) => {
-                                                                        e.stopPropagation();
                                                                         item.uniqueId && handleToggleIkram(item.uniqueId);
                                                                     }}
                                                                     className={`p-1.5 rounded-md transition-colors ${item.isIkram
@@ -1633,7 +1630,7 @@ export default function POSPage() {
                                     {/* Aksiyon Butonları */}
                                     <div className="space-y-3">
                                         {/* Seçili Ürün İşlemleri - Yan yana */}
-                                        <div className="grid grid-cols-3 gap-2">
+                                        <div className="grid grid-cols-2 gap-2">
                                             <button
                                                 onClick={initiatePaySelectedItems}
                                                 disabled={selectedItemIds.size === 0 || payingSelected}
@@ -1644,6 +1641,18 @@ export default function POSPage() {
                                             >
                                                 <HiOutlineCurrencyDollar className="w-5 h-5" />
                                                 {payingSelected ? 'Ödeniyor...' : 'Seçileni Öde'}
+                                            </button>
+
+                                            <button
+                                                onClick={initiateTransfer}
+                                                disabled={selectedItemIds.size === 0 || payingSelected}
+                                                className={`py-3 px-1 text-xs font-bold rounded-xl transition-all flex flex-col items-center justify-center gap-1 border-2 ${selectedItemIds.size > 0
+                                                    ? 'border-blue-400 text-blue-500 bg-blue-50 hover:bg-blue-100'
+                                                    : 'border-gray-100 text-gray-300 cursor-not-allowed'
+                                                    }`}
+                                            >
+                                                <HiOutlineArrowRightOnRectangle className="w-5 h-5" />
+                                                Seçileni Aktar
                                             </button>
 
                                             <button
@@ -1702,17 +1711,50 @@ export default function POSPage() {
                                     <div className="p-4 border-b border-gray-100 flex items-center justify-between bg-gray-50/50">
                                         <div className="flex items-center gap-4 flex-1">
                                             <h3 className="font-bold text-lg whitespace-nowrap">Ürün Seç</h3>
-                                            <label className="flex items-center gap-2 cursor-pointer select-none bg-indigo-50 px-3 py-1.5 rounded-lg border border-indigo-100 hover:bg-indigo-100 transition-colors">
-                                                <input
-                                                    type="checkbox"
-                                                    checked={isComplimentaryMode}
-                                                    onChange={(e) => setIsComplimentaryMode(e.target.checked)}
-                                                    className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 border-gray-300"
-                                                />
-                                                <span className="text-sm font-bold text-indigo-700">İkram</span>
-                                            </label>
+
+                                            {/* Category Select */}
+                                            <div className="relative shrink-0 hidden sm:block">
+                                                <select
+                                                    value={posCategory}
+                                                    onChange={(e) => {
+                                                        const category = e.target.value;
+                                                        setPosCategory(category);
+
+                                                        if (category !== 'Tümü') {
+                                                            setPosCategory('Tümü');
+                                                            setTimeout(() => {
+                                                                const element = document.getElementById(`pos-category-${category}`);
+                                                                if (element) {
+                                                                    // Get the scroll container which is the parent with overflow-y-auto
+                                                                    const container = element.parentElement?.parentElement;
+                                                                    if (container) {
+                                                                        const containerPos = container.getBoundingClientRect().top;
+                                                                        const elementPos = element.getBoundingClientRect().top;
+                                                                        container.scrollBy({
+                                                                            top: elementPos - containerPos - 16,
+                                                                            behavior: "smooth"
+                                                                        });
+                                                                    }
+                                                                }
+                                                            }, 100);
+                                                        } else {
+                                                            const container = document.getElementById('pos-products-container');
+                                                            if (container) container.scrollTo({ top: 0, behavior: "smooth" });
+                                                        }
+                                                    }}
+                                                    className="appearance-none bg-white text-gray-700 py-1.5 pl-3 pr-8 rounded-lg border border-gray-200 focus:outline-none focus:ring-2 focus:ring-brand-primary text-sm font-medium cursor-pointer shadow-sm"
+                                                >
+                                                    {['Tümü', ...Array.from(new Set(products.map(p => p.category)))].map(category => (
+                                                        <option key={category} value={category}>{category}</option>
+                                                    ))}
+                                                </select>
+                                                <div className="absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none text-gray-400">
+                                                    <HiChevronDown className="w-4 h-4" />
+                                                </div>
+                                            </div>
+
                                             <div className="relative flex-1 max-w-xs">
-                                                <HiOutlineListBullet className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                                                <HiOutlineMagnifyingGlass className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
                                                 <input
                                                     type="text"
                                                     placeholder="Ürün ara..."
@@ -1722,55 +1764,117 @@ export default function POSPage() {
                                                 />
                                             </div>
                                         </div>
-                                        <button onClick={() => { setShowProductSelector(false); setIsComplimentaryMode(false); setSearchTerm(""); }} className="p-2 bg-gray-100 rounded-full hover:bg-gray-200 transition-colors ml-2">
+                                        <button onClick={() => { setShowProductSelector(false); setSearchTerm(""); setPosCategory("Tümü"); }} className="p-2 bg-gray-100 rounded-full hover:bg-gray-200 transition-colors ml-2">
                                             <HiXMark className="w-5 h-5" />
                                         </button>
                                     </div>
-                                    <div className="flex-1 overflow-y-auto p-4 space-y-6">
+
+                                    {/* Mobile category select */}
+                                    <div className="sm:hidden px-4 pt-4 pb-0 bg-white">
+                                        <div className="flex gap-2 overflow-x-auto pb-2 scrollbar-none">
+                                            {['Tümü', ...Array.from(new Set(products.map(p => p.category)))].map(category => (
+                                                <button
+                                                    key={category}
+                                                    onClick={() => {
+                                                        if (category !== 'Tümü') {
+                                                            setPosCategory('Tümü');
+                                                            setTimeout(() => {
+                                                                const element = document.getElementById(`pos-category-${category}`);
+                                                                if (element) {
+                                                                    const container = element.parentElement?.parentElement;
+                                                                    if (container) {
+                                                                        const containerPos = container.getBoundingClientRect().top;
+                                                                        const elementPos = element.getBoundingClientRect().top;
+                                                                        container.scrollBy({
+                                                                            top: elementPos - containerPos - 16,
+                                                                            behavior: "smooth"
+                                                                        });
+                                                                    }
+                                                                }
+                                                            }, 100);
+                                                        } else {
+                                                            const container = document.getElementById('pos-products-container');
+                                                            if (container) container.scrollTo({ top: 0, behavior: "smooth" });
+                                                        }
+                                                    }}
+                                                    className={`px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition-colors border ${posCategory === category || (posCategory === 'Tümü' && category === 'Tümü')
+                                                        ? 'bg-brand-primary text-white border-brand-primary'
+                                                        : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'
+                                                        }`}
+                                                >
+                                                    {category}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+
+                                    <div id="pos-products-container" className="flex-1 overflow-y-auto p-4 space-y-8 pb-10">
                                         {/* Prioritized Section */}
-                                        {prioritizedProducts.length > 0 && (
+                                        {prioritizedProducts.length > 0 && posCategory === 'Tümü' && !searchTerm && (
                                             <div>
-                                                <h4 className="text-[10px] font-black text-brand-primary uppercase tracking-widest mb-3 flex items-center gap-1.5 opacity-70">
-                                                    <div className="w-1.5 h-1.5 rounded-full bg-brand-primary animate-pulse" />
+                                                <h4 className="border-l-4 border-brand-primary pl-2 text-sm font-bold text-gray-800 uppercase tracking-wide mb-3 flex items-center gap-1.5 opacity-90">
                                                     Sık Kullanılanlar / Popüler
                                                 </h4>
-                                                <div className="grid grid-cols-2 gap-3">
+                                                <div className="grid grid-cols-2 min-[400px]:grid-cols-3 gap-3">
                                                     {prioritizedProducts.map(product => (
                                                         <button
-                                                            key={product.id}
+                                                            key={`pri-${product.id}`}
                                                             onClick={() => {
                                                                 addItemToTable(product);
                                                                 setShowProductSelector(false);
                                                             }}
-                                                            className="p-3 bg-brand-primary/5 border-2 border-brand-primary/20 rounded-xl hover:border-brand-primary hover:bg-brand-primary/10 text-left transition-all group"
+                                                            className="p-3 bg-brand-primary/5 border border-brand-primary/20 rounded-xl hover:border-brand-primary hover:bg-brand-primary/10 text-left transition-all group flex flex-col justify-between"
                                                         >
-                                                            <div className="font-bold text-gray-900 group-hover:text-brand-primary transition-colors">{product.name}</div>
-                                                            <div className="text-brand-primary font-black mt-1 text-sm">₺{product.price}</div>
+                                                            <div className="font-bold text-gray-900 group-hover:text-brand-primary transition-colors text-sm">{product.name}</div>
+                                                            <div className="text-brand-primary font-black mt-2 text-sm">₺{product.price}</div>
                                                         </button>
                                                     ))}
                                                 </div>
                                             </div>
                                         )}
 
-                                        <div className="h-px bg-gray-100" />
+                                        {/* Categories Section */}
+                                        <div className="space-y-8">
+                                            {(() => {
+                                                const searchFiltered = products.filter(p => p.name.toLowerCase().includes(searchTerm.toLowerCase()));
+                                                const uniqueCategories = Array.from(new Set(searchFiltered.map(p => p.category)));
 
-                                        {/* All Products Section */}
-                                        <div>
-                                            <h4 className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-3">Tüm Ürünler</h4>
-                                            <div className="grid grid-cols-2 gap-3">
-                                                {alphabeticalProducts
-                                                    .filter(p => p.name.toLowerCase().includes(searchTerm.toLowerCase()) || p.category.toLowerCase().includes(searchTerm.toLowerCase()))
-                                                    .map(product => (
-                                                        <button
-                                                            key={product.id}
-                                                            onClick={() => addItemToTable(product)}
-                                                            className="p-3 border border-gray-200 rounded-xl hover:border-brand-primary hover:bg-brand-primary/5 text-left transition-colors flex flex-col gap-1"
-                                                        >
-                                                            <span className="font-bold text-gray-900 text-sm">{product.name}</span>
-                                                            <span className="text-brand-primary font-bold mt-auto text-xs">₺{product.price}</span>
-                                                        </button>
-                                                    ))}
-                                            </div>
+                                                if (searchFiltered.length === 0) {
+                                                    return (
+                                                        <div className="text-center py-8 text-gray-400">
+                                                            Aranan ürün bulunamadı.
+                                                        </div>
+                                                    );
+                                                }
+
+                                                return uniqueCategories.map(category => {
+                                                    const categoryProducts = searchFiltered.filter(p => p.category === category);
+                                                    if (categoryProducts.length === 0) return null;
+
+                                                    return (
+                                                        <div key={category} id={`pos-category-${category}`} className="scroll-mt-4 text-left">
+                                                            <h4 className="border-l-4 border-brand-primary pl-2 text-sm font-bold text-gray-800 uppercase tracking-wide mb-3 mt-4">
+                                                                {category}
+                                                            </h4>
+                                                            <div className="grid grid-cols-2 min-[400px]:grid-cols-3 gap-3">
+                                                                {categoryProducts.map(product => (
+                                                                    <button
+                                                                        key={`all-${product.id}`}
+                                                                        onClick={() => {
+                                                                            addItemToTable(product);
+                                                                            setShowProductSelector(false);
+                                                                        }}
+                                                                        className="p-3 border border-gray-200 rounded-xl hover:border-brand-primary hover:bg-brand-primary/5 text-left transition-all flex flex-col justify-between shadow-sm"
+                                                                    >
+                                                                        <span className="font-bold text-gray-800 text-sm leading-tight">{product.name}</span>
+                                                                        <span className="text-brand-primary font-bold mt-2 text-sm">₺{product.price}</span>
+                                                                    </button>
+                                                                ))}
+                                                            </div>
+                                                        </div>
+                                                    );
+                                                });
+                                            })()}
                                         </div>
                                     </div>
                                 </div>
@@ -2054,35 +2158,65 @@ export default function POSPage() {
                             </div>
                             <h3 className="text-xl font-bold text-gray-900 mb-1">İndirim Uygula</h3>
                             <p className="text-gray-500 text-sm">
-                                Seçili {selectedItemIds.size} ürüne uygulanacak indirim oranı (%)
+                                Seçili {selectedItemIds.size} ürüne uygulanacak indirim türü ve değeri
                             </p>
                         </div>
                         <div className="p-6 space-y-4">
+                            {/* Toggle Switch */}
+                            <div className="flex bg-gray-100 p-1 rounded-xl">
+                                <button
+                                    onClick={() => setDiscountType('rate')}
+                                    className={`flex-1 py-2 text-sm font-bold rounded-lg transition-colors ${discountType === 'rate' ? 'bg-white shadow text-gray-900' : 'text-gray-500 hover:text-gray-700'}`}
+                                >
+                                    Oran (%)
+                                </button>
+                                <button
+                                    onClick={() => setDiscountType('amount')}
+                                    className={`flex-1 py-2 text-sm font-bold rounded-lg transition-colors ${discountType === 'amount' ? 'bg-white shadow text-gray-900' : 'text-gray-500 hover:text-gray-700'}`}
+                                >
+                                    Tutar (₺)
+                                </button>
+                            </div>
+
                             <div>
-                                <label className="block text-sm font-bold text-gray-700 mb-2">İndirim Oranı (%)</label>
+                                <label className="block text-sm font-bold text-gray-700 mb-2">
+                                    {discountType === 'rate' ? 'İndirim Oranı (%)' : 'İndirim Tutarı (₺)'}
+                                </label>
                                 <input
                                     type="number"
                                     min="0"
-                                    max="100"
+                                    max={discountType === 'rate' ? "100" : undefined}
                                     value={discountRate}
                                     onChange={(e) => setDiscountRate(e.target.value)}
-                                    placeholder="Örn: 10"
+                                    placeholder={discountType === 'rate' ? "Örn: 10" : "Örn: 50"}
                                     className="w-full px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl font-bold text-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500 outline-none transition-all placeholder:font-normal"
                                     autoFocus
                                 />
                             </div>
 
-                            {/* Quick Percentages */}
+                            {/* Quick Values */}
                             <div className="flex gap-2 justify-center">
-                                {[10, 20, 50].map(pct => (
-                                    <button
-                                        key={pct}
-                                        onClick={() => setDiscountRate(pct.toString())}
-                                        className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 rounded-lg text-sm font-bold text-gray-600 transition-colors"
-                                    >
-                                        %{pct}
-                                    </button>
-                                ))}
+                                {discountType === 'rate' ? (
+                                    [10, 20, 50].map(val => (
+                                        <button
+                                            key={val}
+                                            onClick={() => setDiscountRate(val.toString())}
+                                            className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 rounded-lg text-sm font-bold text-gray-600 transition-colors"
+                                        >
+                                            %{val}
+                                        </button>
+                                    ))
+                                ) : (
+                                    [10, 50, 100].map(val => (
+                                        <button
+                                            key={val}
+                                            onClick={() => setDiscountRate(val.toString())}
+                                            className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 rounded-lg text-sm font-bold text-gray-600 transition-colors"
+                                        >
+                                            ₺{val}
+                                        </button>
+                                    ))
+                                )}
                             </div>
                         </div>
                         <div className="p-4 bg-gray-50 border-t border-gray-100 flex gap-3">
@@ -2224,7 +2358,7 @@ export default function POSPage() {
             )}
 
             {/* Item Transfer Modal */}
-            {isTransferModalOpen && itemToTransfer && selectedTableId && (
+            {isTransferModalOpen && selectedItemIds.size > 0 && selectedTableId && (
                 <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-in fade-in duration-200">
                     <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden animate-in zoom-in-95 duration-200">
                         <div className="p-6 border-b border-gray-100 flex items-center justify-between bg-gray-50">
@@ -2234,11 +2368,11 @@ export default function POSPage() {
                                     Ürün Aktar
                                 </h3>
                                 <p className="text-sm text-gray-500 mt-1">
-                                    <span className="font-bold text-gray-800">{itemToTransfer.name}</span> ürününü hangi masaya aktarmak istiyorsunuz?
+                                    <span className="font-bold text-gray-800">{selectedItemIds.size}</span> adet ürünü hangi masaya aktarmak istiyorsunuz?
                                 </p>
                             </div>
                             <button
-                                onClick={() => { setIsTransferModalOpen(false); setItemToTransfer(null); }}
+                                onClick={() => { setIsTransferModalOpen(false); }}
                                 className="p-2 hover:bg-gray-200 rounded-full transition-colors"
                             >
                                 <HiXMark className="w-6 h-6 text-gray-500" />
