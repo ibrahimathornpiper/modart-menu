@@ -1,0 +1,394 @@
+import React, { useState, useEffect } from 'react';
+import {
+    HiOutlinePlus,
+    HiOutlinePencilSquare,
+    HiOutlineTrash,
+    HiOutlineXMark,
+    HiOutlineCheck,
+    HiOutlineClock,
+    HiOutlineCalendarDays,
+    HiOutlineBanknotes
+} from "react-icons/hi2";
+import { workshopDefinitionsAPI } from '../../services/api';
+import { useToast } from '../../context/ToastContext';
+import { useConfirm } from '../../context/ConfirmContext';
+
+const WEEKDAYS = [
+    { id: 1, label: 'Pazartesi' },
+    { id: 2, label: 'Salı' },
+    { id: 3, label: 'Çarşamba' },
+    { id: 4, label: 'Perşembe' },
+    { id: 5, label: 'Cuma' },
+    { id: 6, label: 'Cumartesi' },
+    { id: 7, label: 'Pazar' }
+];
+
+export default function WorkshopDefinitionsPage() {
+    const { showToast } = useToast();
+    const { showConfirm, showAlert } = useConfirm();
+    const [loading, setLoading] = useState(true);
+    const [definitions, setDefinitions] = useState<any[]>([]);
+
+    // Modal State
+    const [isModalOpen, setIsModalOpen] = useState(false);
+    const [editingId, setEditingId] = useState<string | null>(null);
+    const [formData, setFormData] = useState({
+        name: '',
+        description: '',
+        price: '',
+        image: '',
+        type: 'monthly', // default
+        schedules: {} as Record<number, { selected: boolean, time: string, endTime: string }>
+    });
+
+    // Initialize schedules
+    useEffect(() => {
+        resetForm();
+    }, []);
+
+    const resetForm = () => {
+        const initialSchedules: any = {};
+        WEEKDAYS.forEach(day => {
+            initialSchedules[day.id] = {
+                selected: false,
+                time: day.id > 5 ? '11:00' : '19:00', // Default weekend vs weekday 
+                endTime: day.id > 5 ? '14:00' : '22:00'
+            };
+        });
+        setFormData({
+            name: '',
+            description: '',
+            price: '',
+            image: '',
+            type: 'monthly',
+            schedules: initialSchedules
+        });
+        setEditingId(null);
+    };
+
+    useEffect(() => {
+        loadData();
+    }, []);
+
+    const loadData = async () => {
+        try {
+            const data = await workshopDefinitionsAPI.getAll();
+            setDefinitions(data);
+        } catch (error) {
+            console.error('Failed to load definitions:', error);
+            showToast('Veriler yüklenemedi', 'error');
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    const handleOpenModal = (def?: any) => {
+        if (def) {
+            setEditingId(def.id);
+            // Map existing schedules
+            const schedules: any = {};
+            WEEKDAYS.forEach(day => {
+                const existing = def.schedules.find((s: any) => s.dayOfWeek === day.id);
+                schedules[day.id] = {
+                    selected: !!existing,
+                    time: existing ? existing.time : (day.id > 5 ? '11:00' : '19:00'),
+                    endTime: existing ? existing.endTime : (day.id > 5 ? '14:00' : '22:00')
+                };
+            });
+
+            setFormData({
+                name: def.name,
+                description: def.description,
+                price: def.price.toString(),
+                image: def.image || '',
+                type: def.type,
+                schedules
+            });
+        } else {
+            resetForm();
+        }
+        setIsModalOpen(true);
+    };
+
+    const handleScheduleChange = (dayId: number, field: string, value: any) => {
+        setFormData(prev => ({
+            ...prev,
+            schedules: {
+                ...prev.schedules,
+                [dayId]: {
+                    ...prev.schedules[dayId],
+                    [field]: value
+                }
+            }
+        }));
+    };
+
+    const handleSubmit = async (e: React.FormEvent) => {
+        e.preventDefault();
+
+        // Prepare payload
+        const activeSchedules = Object.entries(formData.schedules)
+            .filter(([_, val]) => val.selected)
+            .map(([dayId, val]) => ({
+                dayOfWeek: parseInt(dayId),
+                time: val.time,
+                endTime: val.endTime
+            }));
+
+        if (activeSchedules.length === 0) {
+            showAlert('Lütfen en az bir gün seçiniz.', 'warning');
+            return;
+        }
+
+        const payload = {
+            name: formData.name,
+            description: formData.description,
+            price: parseFloat(formData.price),
+            image: formData.image,
+            type: formData.type,
+            schedules: activeSchedules
+        };
+
+        try {
+            if (editingId) {
+                // Update logic isn't strictly defined in the brief for Definitions themselves, 
+                // but usually we'd have an update endpoint. 
+                // Currently generic routes might not support deep update of schedules easily.
+                // For MVP: Delete old schedules and create new ones? 
+                // Or just Alert user that editing schedules requires re-creating?
+                // The brief says: "Admin must be able to update/edit these days and times after creation."
+                // I'll assume usage of the same POST endpoint or I might need to implement PATCH properly in backend.
+                // The `routes.ts` file had a POST (create) and DELETE. It didn't have PATCH for definitions. 
+                // I will Add PATCH to routes.ts later. For now, let's just use Create logic for new ones.
+                // If I can't edit, I'll show an alert. 
+                // Wait, "routes.ts" shows `router.post('/workshop-definitions', ...)` 
+                // and `router.delete`. No `router.patch`. 
+                // I will add the PATCH route in the next step.
+
+                await workshopDefinitionsAPI.update(editingId, payload);
+                showToast('Atölye paketi güncellendi', 'success');
+            } else {
+                await workshopDefinitionsAPI.create(payload);
+                showToast('Atölye paketi oluşturuldu', 'success');
+            }
+            setIsModalOpen(false);
+            loadData();
+        } catch (error) {
+            showAlert('İşlem başarısız: ' + (error as Error).message, 'error');
+        }
+    };
+
+    const handleDelete = async (id: string) => {
+        showConfirm('Bu paketi silmek istediğinize emin misiniz? Gelecek planlanmış atölyeler de silinecektir.', async () => {
+            try {
+                await workshopDefinitionsAPI.delete(id);
+                showToast('Paket silindi', 'success');
+                loadData();
+            } catch (error) {
+                showAlert('Silme başarısız', 'error');
+            }
+        });
+    };
+
+    // Helper to format days output
+    const formatSchedules = (schedules: any[]) => {
+        return schedules.map(s => {
+            const dayName = WEEKDAYS.find(d => d.id === s.dayOfWeek)?.label;
+            return `${dayName} ${s.time}-${s.endTime}`;
+        }).join(', ');
+    };
+
+    if (loading) return <div className="p-8 text-center">Yükleniyor...</div>;
+
+    return (
+        <div className="space-y-6">
+            <div className="flex justify-between items-center">
+                <div>
+                    <h2 className="text-2xl font-bold text-gray-800">Atölye Paketleri</h2>
+                    <p className="text-gray-500 text-sm">Aylık atölye tanımları ve zamanlamaları</p>
+                </div>
+                <button
+                    onClick={() => handleOpenModal()}
+                    className="flex items-center gap-2 px-4 py-2 bg-brand-primary text-white rounded-lg hover:bg-brand-primary/90 transition-colors"
+                >
+                    <HiOutlinePlus className="w-5 h-5" />
+                    Yeni Paket Tanımla
+                </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                {definitions.map(def => (
+                    <div key={def.id} className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden flex flex-col">
+                        <div className="h-40 bg-gray-100 relative">
+                            {def.image ? (
+                                <img src={def.image} alt={def.name} className="w-full h-full object-cover" />
+                            ) : (
+                                <div className="w-full h-full flex items-center justify-center text-gray-400">
+                                    <HiOutlineCalendarDays className="w-12 h-12 opacity-20" />
+                                </div>
+                            )}
+                            <div className="absolute top-2 right-2 flex gap-1">
+                                <button onClick={() => handleDelete(def.id)} className="p-2 bg-white/90 rounded-full text-red-500 hover:text-red-700 shadow-sm">
+                                    <HiOutlineTrash className="w-4 h-4" />
+                                </button>
+                            </div>
+                        </div>
+                        <div className="p-4 flex-1 flex flex-col gap-3">
+                            <div>
+                                <h3 className="font-bold text-lg text-gray-900">{def.name}</h3>
+                                <p className="text-sm text-gray-500 line-clamp-2">{def.description}</p>
+                            </div>
+
+                            <div className="mt-auto space-y-2">
+                                <div className="flex items-center gap-2 text-sm text-gray-700 bg-gray-50 p-2 rounded-lg">
+                                    <HiOutlineBanknotes className="w-5 h-5 text-gray-400" />
+                                    <span className="font-semibold">{def.price} TL</span>
+                                    <span className="text-xs text-gray-400 ml-auto">/ Aylık (4 Ders)</span>
+                                </div>
+                                <div className="text-sm text-gray-600 bg-blue-50 p-2 rounded-lg border border-blue-100">
+                                    <div className="flex items-center gap-2 mb-1 text-blue-800 font-medium">
+                                        <HiOutlineClock className="w-4 h-4" />
+                                        Program
+                                    </div>
+                                    <div className="space-y-1">
+                                        {def.schedules.map((s: any) => (
+                                            <div key={s.id} className="text-xs flex justify-between">
+                                                <span>{WEEKDAYS.find(w => w.id === s.dayOfWeek)?.label}</span>
+                                                <span className="font-mono">{s.time} - {s.endTime}</span>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                ))}
+            </div>
+
+            {/* MODAL */}
+            {isModalOpen && (
+                <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50 backdrop-blur-sm overflow-y-auto">
+                    <div className="bg-white rounded-xl shadow-2xl w-full max-w-2xl animate-in fade-in zoom-in duration-200 my-8">
+                        <div className="px-6 py-4 border-b border-gray-100 flex justify-between items-center bg-gray-50 rounded-t-xl">
+                            <h3 className="font-bold text-lg text-gray-900">
+                                {editingId ? 'Paketi Düzenle' : 'Yeni Aylık Atölye Paketi'}
+                            </h3>
+                            <button onClick={() => setIsModalOpen(false)} className="text-gray-400 hover:text-gray-600">
+                                <HiOutlineXMark className="w-6 h-6" />
+                            </button>
+                        </div>
+
+                        <form onSubmit={handleSubmit} className="p-6 space-y-6">
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <div className="col-span-2">
+                                    <label className="block text-sm font-medium text-gray-700 mb-1">Atölye Adı</label>
+                                    <input
+                                        required
+                                        type="text"
+                                        className="w-full px-3 py-2 rounded-lg border border-gray-300 focus:ring-2 focus:ring-brand-primary/50 outline-none"
+                                        value={formData.name}
+                                        onChange={e => setFormData({ ...formData, name: e.target.value })}
+                                        placeholder="Örn: Seramik Başlangıç"
+                                    />
+                                </div>
+
+                                <div className="col-span-2">
+                                    <label className="block text-sm font-medium text-gray-700 mb-1">Açıklama</label>
+                                    <textarea
+                                        rows={2}
+                                        className="w-full px-3 py-2 rounded-lg border border-gray-300 focus:ring-2 focus:ring-brand-primary/50 outline-none"
+                                        value={formData.description}
+                                        onChange={e => setFormData({ ...formData, description: e.target.value })}
+                                    />
+                                </div>
+
+                                <div>
+                                    <label className="block text-sm font-medium text-gray-700 mb-1">Paket Fiyatı (Aylık)</label>
+                                    <div className="relative">
+                                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500">₺</span>
+                                        <input
+                                            required
+                                            type="number"
+                                            className="w-full pl-8 pr-3 py-2 rounded-lg border border-gray-300 focus:ring-2 focus:ring-brand-primary/50 outline-none"
+                                            value={formData.price}
+                                            onChange={e => setFormData({ ...formData, price: e.target.value })}
+                                        />
+                                    </div>
+                                </div>
+
+                                <div>
+                                    <label className="block text-sm font-medium text-gray-700 mb-1">Görsel URL</label>
+                                    <input
+                                        type="text"
+                                        className="w-full px-3 py-2 rounded-lg border border-gray-300 focus:ring-2 focus:ring-brand-primary/50 outline-none"
+                                        value={formData.image}
+                                        onChange={e => setFormData({ ...formData, image: e.target.value })}
+                                        placeholder="https://..."
+                                    />
+                                </div>
+                            </div>
+
+                            <div className="border-t border-gray-100 pt-4">
+                                <label className="block text-sm font-bold text-gray-900 mb-3 block">Haftalık Program</label>
+                                <div className="space-y-2">
+                                    {WEEKDAYS.map(day => {
+                                        const schedule = formData.schedules[day.id];
+                                        return (
+                                            <div key={day.id} className={`flex items-center gap-3 p-3 rounded-lg border transition-colors ${schedule.selected ? 'bg-blue-50 border-blue-200' : 'bg-gray-50 border-transparent hover:bg-gray-100'}`}>
+                                                <div className="flex items-center h-5">
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={schedule.selected}
+                                                        onChange={(e) => handleScheduleChange(day.id, 'selected', e.target.checked)}
+                                                        className="w-5 h-5 text-brand-primary rounded border-gray-300 focus:ring-brand-primary"
+                                                    />
+                                                </div>
+                                                <span className={`w-24 font-medium ${schedule.selected ? 'text-blue-900' : 'text-gray-500'}`}>
+                                                    {day.label}
+                                                </span>
+
+                                                {schedule.selected && (
+                                                    <div className="flex items-center gap-2 flex-1 animate-in slide-in-from-left-2 fade-in">
+                                                        <input
+                                                            type="time"
+                                                            value={schedule.time}
+                                                            onChange={(e) => handleScheduleChange(day.id, 'time', e.target.value)}
+                                                            className="px-2 py-1 rounded border border-blue-200 text-sm focus:outline-none focus:border-blue-400"
+                                                        />
+                                                        <span className="text-gray-400">-</span>
+                                                        <input
+                                                            type="time"
+                                                            value={schedule.endTime}
+                                                            onChange={(e) => handleScheduleChange(day.id, 'endTime', e.target.value)}
+                                                            className="px-2 py-1 rounded border border-blue-200 text-sm focus:outline-none focus:border-blue-400"
+                                                        />
+                                                    </div>
+                                                )}
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            </div>
+
+                            <div className="flex justify-end gap-3 pt-4 border-t border-gray-100">
+                                <button
+                                    type="button"
+                                    onClick={() => setIsModalOpen(false)}
+                                    className="px-6 py-2 bg-gray-100 text-gray-700 font-semibold rounded-lg hover:bg-gray-200"
+                                >
+                                    İptal
+                                </button>
+                                <button
+                                    type="submit"
+                                    className="px-6 py-2 bg-brand-primary text-white font-semibold rounded-lg hover:bg-brand-primary/90 shadow-lg shadow-brand-primary/20"
+                                >
+                                    {editingId ? 'Güncelle' : 'Paketi Oluştur'}
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
+        </div>
+    );
+}

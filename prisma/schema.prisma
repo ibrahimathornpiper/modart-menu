@@ -28,6 +28,7 @@ model Table {
 model Category {
   id   Int    @id @default(autoincrement())
   name String @unique
+  type String @default("urunler") // Can be "menu" or "urunler"
 }
 
 model Product {
@@ -38,6 +39,8 @@ model Product {
   image       String
   description String?
   stockId     String? // Link to Stock model
+  isShortcut  Boolean @default(false)
+  posPosition Int?    // 1-4 for POS ordering
 }
 
 model Workshop {
@@ -55,6 +58,8 @@ model Workshop {
   image       String?  // Thumbnail image URL
   groupId     String?  // Link related workshops (e.g. monthly)
   registrations WorkshopRegistration[]
+  definitionId String?
+  definition   WorkshopDefinition? @relation(fields: [definitionId], references: [id])
 }
 
 model Request {
@@ -93,6 +98,7 @@ model Order {
   customer       Customer? @relation(fields: [customerId], references: [id])
   customerName   String?  // Display name from social login or "UserX"
   payments       String   @default("[]") // JSON array of payments: [{amount, method, timestamp}]
+  tokens         Token[]
 }
 
 model ZReport {
@@ -130,6 +136,7 @@ model Customer {
   category          CustomerCategory? @relation(fields: [categoryId], references: [id])
   orders            Order[]
   registrations     WorkshopRegistration[]
+  tokens            Token[]
 }
 
 model CustomerCategory {
@@ -155,6 +162,7 @@ model WorkshopRegistration {
   userName    String
   phone       String?
   email       String?
+  token       Token?
 }
 
 model Stock {
@@ -191,4 +199,47 @@ model IntegrationSettings {
   apiKey      String?  // Encrypted with AES-256
   testMode    Boolean  @default(true)
   updatedAt   DateTime @updatedAt
+}
+
+model WorkshopDefinition {
+  id          String   @id @default(uuid())
+  name        String
+  slug        String   @unique
+  description String
+  price       Float
+  image       String?
+  active      Boolean  @default(true)
+  type        String   @default("monthly") // monthly, event
+  schedules   WorkshopSchedule[]
+  workshops   Workshop[]
+  tokens      Token[]
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model WorkshopSchedule {
+  id           String             @id @default(uuid())
+  definitionId String
+  definition   WorkshopDefinition @relation(fields: [definitionId], references: [id], onDelete: Cascade)
+  dayOfWeek    Int?               // 1=Mon, 7=Sun
+  date         DateTime?          // Specific Date selection
+  time         String             // "19:00"
+  endTime      String?            // "21:00"
+}
+
+model Token {
+  id           String             @id @default(uuid())
+  customerId   String
+  customer     Customer           @relation(fields: [customerId], references: [id])
+  definitionId String?
+  definition   WorkshopDefinition? @relation(fields: [definitionId], references: [id])
+  validDate    DateTime?
+  status       String             @default("active") // active, used, expired, cancelled
+  usedAt       DateTime?
+  orderId      Int?
+  order        Order?             @relation(fields: [orderId], references: [id])
+  registrationId Int?             @unique
+  registration   WorkshopRegistration? @relation(fields: [registrationId], references: [id])
+  createdAt    DateTime           @default(now())
+  updatedAt    DateTime           @updatedAt
 }

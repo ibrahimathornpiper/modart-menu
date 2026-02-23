@@ -159,7 +159,7 @@ export default function CampaignsPage() {
         <div className="space-y-6">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <div>
-                    <h2 className="text-2xl font-bold text-gray-800">KAMPANYALAR & İNDİRİMLER</h2>
+                    <h2 className="text-2xl font-bold text-gray-800">KAMPANYA YÖNETİM MERKEZİ</h2>
                     <p className="text-gray-500 text-sm">Müşteri segmentlerine özel kampanyalar oluşturun</p>
                 </div>
                 <div className="flex gap-2">

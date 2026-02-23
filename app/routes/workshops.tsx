@@ -12,6 +12,7 @@ import { workshopsAPI, type Workshop } from '../services/api';
 interface DisplayWorkshop extends Workshop {
     filled: number;
     isExpired: boolean;
+    sessions?: Workshop[]; // Added for grouping
 }
 
 type FilterOption = 'all' | 'upcoming' | 'past' | 'full' | 'available';
@@ -92,14 +93,45 @@ export default function Workshops() {
     const loadWorkshops = async () => {
         try {
             const data = await workshopsAPI.getAll();
-            const processed = data
+            const rawProcessed = data
                 .filter(w => w.status === 'active' || w.status === 'available' || !w.status)
                 .map(w => ({
                     ...w,
                     filled: w.enrolled || 0,
                     isExpired: new Date(w.date) < new Date()
                 }));
-            setWorkshops(processed);
+
+            // Group by groupId for monthly workshops
+            const grouped: DisplayWorkshop[] = [];
+            const groupMap = new Map<string, DisplayWorkshop[]>();
+
+            rawProcessed.forEach(w => {
+                if (w.groupId && w.type === 'monthly') {
+                    if (!groupMap.has(w.groupId)) groupMap.set(w.groupId, []);
+                    groupMap.get(w.groupId)!.push(w);
+                } else {
+                    grouped.push(w);
+                }
+            });
+
+            // Process groups into single entries
+            groupMap.forEach((sessions, groupId) => {
+                sessions.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+                const first = sessions[0];
+                const last = sessions[sessions.length - 1];
+
+                const packageEntry: DisplayWorkshop = {
+                    ...first,
+                    title: first.title, // "Package Name"
+                    date: sessions.map(s => s.date).join('|'), // Special format to handle in cards
+                    sessions: sessions,
+                    // For a package, we check if the FIRST session has passed to mark as expired
+                    isExpired: new Date(first.date) < new Date(new Date().setHours(0, 0, 0, 0))
+                };
+                grouped.push(packageEntry);
+            });
+
+            setWorkshops(grouped);
         } catch (error) {
             console.error('Failed to load workshops:', error);
         } finally {
@@ -309,11 +341,13 @@ export default function Workshops() {
                             id={workshop.id}
                             title={workshop.title}
                             description={workshop.description || ''}
-                            date={new Date(workshop.date).toLocaleDateString('tr-TR', {
-                                day: 'numeric',
-                                month: 'long',
-                                year: 'numeric'
-                            })}
+                            date={workshop.date.includes('|')
+                                ? `${workshop.sessions?.length} Seans (${new Date(workshop.sessions![0].date).toLocaleDateString('tr-TR', { day: 'numeric', month: 'short' })} - ${new Date(workshop.sessions![workshop.sessions!.length - 1].date).toLocaleDateString('tr-TR', { day: 'numeric', month: 'short' })})`
+                                : new Date(workshop.date).toLocaleDateString('tr-TR', {
+                                    day: 'numeric',
+                                    month: 'long',
+                                    year: 'numeric'
+                                })}
                             time={workshop.time}
                             price={workshop.price}
                             image={workshop.image || 'https://images.unsplash.com/photo-1495474472287-4d71bcdd2085?w=800'}

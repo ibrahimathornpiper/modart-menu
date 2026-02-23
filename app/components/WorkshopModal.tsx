@@ -14,7 +14,8 @@ interface WorkshopModalProps {
         capacity: number;
         filled: number;
         isExpired?: boolean;
-        type?: string; // Added type
+        type?: string;
+        sessions?: any[]; // Added for grouped packages
     } | null;
     isOpen: boolean;
     onClose: () => void;
@@ -94,9 +95,38 @@ export function WorkshopModal({ workshop, isOpen, onClose, onReserve }: Workshop
                     </div>
 
                     {/* Description */}
-                    <p className="text-gray-600 leading-relaxed mb-6 flex-1">
-                        {workshop.description}
-                    </p>
+                    <div className="flex-1 space-y-6 overflow-y-auto pr-2">
+                        <p className="text-gray-600 leading-relaxed text-sm">
+                            {workshop.description}
+                        </p>
+
+                        {isMonthly && workshop.sessions && workshop.sessions.length > 0 && (
+                            <div className="bg-gray-50 rounded-2xl p-4 border border-brand-secondary/30">
+                                <h4 className="text-sm font-bold text-gray-900 mb-3 flex items-center gap-2">
+                                    <HiOutlineCalendar className="w-4 h-4 text-brand-primary" />
+                                    Paket Seansları ({workshop.sessions.length} Ders)
+                                </h4>
+                                <div className="space-y-2">
+                                    {workshop.sessions.map((session, idx) => (
+                                        <div key={session.id} className="flex items-center justify-between bg-white px-3 py-2 rounded-lg border border-gray-100 text-xs shadow-sm">
+                                            <div className="flex items-center gap-2">
+                                                <span className="w-5 h-5 flex items-center justify-center bg-brand-primary/10 text-brand-primary rounded-full font-bold">
+                                                    {idx + 1}
+                                                </span>
+                                                <span className="font-semibold text-gray-700">
+                                                    {new Date(session.date).toLocaleDateString('tr-TR', { day: 'numeric', month: 'long' })}
+                                                </span>
+                                            </div>
+                                            <span className="text-gray-500 font-medium">{session.time}</span>
+                                        </div>
+                                    ))}
+                                </div>
+                                <p className="text-[10px] text-gray-400 mt-3 italic">
+                                    * Aylık paket kaydı tüm seansları kapsamaktadır.
+                                </p>
+                            </div>
+                        )}
+                    </div>
 
 
 

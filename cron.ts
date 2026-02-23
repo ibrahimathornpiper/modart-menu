@@ -101,6 +101,96 @@ export async function generateZReport() {
     }
 }
 
+export async function finalizeAttendance() {
+    console.log('[CRON] Starting Attendance Finalization...');
+    try {
+        const now = new Date();
+        const twentyFourHoursAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+        const yesterdayStr = twentyFourHoursAgo.toISOString().split('T')[0];
+
+        // Find active tokens linked to unattended registrations for past workshops
+        const tokensToFinalize = await prisma.token.findMany({
+            where: {
+                status: 'active',
+                registration: {
+                    is: {
+                        attended: false,
+                        workshop: {
+                            is: {
+                                date: { lte: yesterdayStr }
+                            }
+                        }
+                    }
+                }
+            },
+            include: {
+                registration: {
+                    include: { workshop: true }
+                }
+            }
+        });
+
+        if (tokensToFinalize.length === 0) {
+            console.log('[CRON] No pending attendance to finalize.');
+            return;
+        }
+
+        console.log(`[CRON] Found ${tokensToFinalize.length} tokens to finalize.`);
+
+        for (const token of tokensToFinalize) {
+            if (!token.registration || !token.registration.workshop) continue;
+
+            // Precise 24h check using workshop date+time
+            const workshopDateTimeStr = `${token.registration.workshop.date}T${token.registration.workshop.time}:00`;
+            const workshopDate = new Date(workshopDateTimeStr);
+            if (workshopDate > twentyFourHoursAgo) {
+                continue; // Not yet 24h since workshop ended
+            }
+
+            // Mark Token as Used (No Show - auto-consumed)
+            await prisma.token.update({
+                where: { id: token.id },
+                data: {
+                    status: 'used',
+                    usedAt: new Date()
+                }
+            });
+            console.log(`[CRON] Token ${token.id} marked as USED (No Show)`);
+        }
+    } catch (error) {
+        console.error('[CRON] Attendance finalization failed:', error);
+    }
+}
+
+export async function expireUnusedTokens() {
+    console.log('[CRON] Starting Token Expiration Check...');
+    try {
+        const now = new Date();
+        const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+
+        // Find active tokens that have not been registered and whose validDate is past
+        const expiredTokens = await prisma.token.findMany({
+            where: {
+                status: 'active',
+                registrationId: null,
+                validDate: { lt: yesterday }
+            }
+        });
+
+        if (expiredTokens.length > 0) {
+            console.log(`[CRON] Expiring ${expiredTokens.length} unused tokens.`);
+            for (const token of expiredTokens) {
+                await prisma.token.update({
+                    where: { id: token.id },
+                    data: { status: 'expired' }
+                });
+            }
+        }
+    } catch (error) {
+        console.error('[CRON] Token expiration failed:', error);
+    }
+}
+
 let lastRunDate: string | null = null;
 
 export function initScheduler() {
@@ -108,7 +198,7 @@ export function initScheduler() {
 
     // Run every minute to check time
     setInterval(async () => {
-        // Get Turkey Time 
+        // Get Turkey Time
         const trTime = new Date().toLocaleString("en-US", { timeZone: "Europe/Istanbul" });
         const dateObj = new Date(trTime);
         const hours = dateObj.getHours();
@@ -119,6 +209,8 @@ export function initScheduler() {
         if (hours === 0 && minutes === 0 && lastRunDate !== dateStr) {
             lastRunDate = dateStr;
             await generateZReport();
+            await finalizeAttendance();
+            await expireUnusedTokens();
         }
     }, 60000);
 }

@@ -22,6 +22,50 @@ const getCleanName = (name: string | null | undefined, username: string): string
     return val;
 };
 
+// Helper: Calculate Dates for Tokens
+const calculateTokenDates = (startDate: Date, count: number, schedules: any[]) => {
+    const dates: { date: Date, schedule: any }[] = [];
+    let currentDate = new Date(startDate);
+    // currentDate.setDate(currentDate.getDate() + 1); // Removed: start from today to check times
+
+    // Find first valid session
+    let firstSessionDate: Date | null = null;
+    let selectedSchedule: any = null;
+
+    // Search next 14 days
+    for (let i = 0; i < 14; i++) {
+        const day = currentDate.getDay(); // 0=Sun
+        const dbDay = day === 0 ? 7 : day;
+
+        const schedule = schedules.find((s: any) => s.dayOfWeek === dbDay);
+        if (schedule) {
+            const potentialDate = new Date(currentDate);
+            const [hours, mins] = schedule.time.split(':').map(Number);
+            potentialDate.setHours(hours, mins, 0, 0);
+
+            // Check if strictly after start date
+            if (potentialDate > startDate) {
+                firstSessionDate = potentialDate;
+                selectedSchedule = schedule;
+                break;
+            }
+        }
+        currentDate.setDate(currentDate.getDate() + 1);
+    }
+
+    if (!firstSessionDate || !selectedSchedule) {
+        return [];
+    }
+
+    // Generate weekly dates
+    for (let i = 0; i < count; i++) {
+        const tokenDate = new Date(firstSessionDate);
+        tokenDate.setDate(tokenDate.getDate() + (i * 7));
+        dates.push({ date: tokenDate, schedule: selectedSchedule });
+    }
+    return dates;
+};
+
 // ============ PASSPORT CONFIG ============
 passport.use(new GoogleStrategy({
     clientID: process.env.GOOGLE_CLIENT_ID || 'dummy',
@@ -232,46 +276,16 @@ router.get('/products', async (req, res) => {
 
 router.get('/products/pos-sorted', async (req, res) => {
     try {
-        // 1. Fetch all products
-        const allProducts = await prisma.product.findMany();
+        // 1. Fetch all products via raw SQL to include isShortcut/posPosition
+        const allProducts: any[] = await prisma.$queryRawUnsafe(`SELECT * FROM "Product"`);
 
-        // 2. Identify Manual Shortcuts (posPosition 1-4)
+        // 2. Identify Manual Shortcuts (isShortcut = true)
         const shortcuts = allProducts
-            .filter(p => p.isShortcut && p.posPosition && p.posPosition <= 4)
-            .sort((a, b) => (a.posPosition || 0) - (b.posPosition || 0));
+            .filter(p => p.isShortcut)
+            .sort((a, b) => (a.posPosition || 999) - (b.posPosition || 999));
 
-        // 3. If shortcuts don't fill 4 slots, calculate Weekly Most Ordered
+        // 3. All shortcuts go to prioritized (no limit)
         let prioritized: any[] = [...shortcuts];
-
-        if (prioritized.length < 4) {
-            const oneWeekAgo = new Date();
-            oneWeekAgo.setDate(oneWeekAgo.getDate() - 7);
-
-            // Fetch orders from last 7 days
-            const recentOrders = await prisma.order.findMany({
-                where: { createdAt: { gte: oneWeekAgo } },
-                select: { paidItems: true }
-            });
-
-            const productCounts: Record<string, number> = {};
-            recentOrders.forEach(order => {
-                try {
-                    const items = JSON.parse(order.paidItems || '[]');
-                    items.forEach((item: any) => {
-                        productCounts[item.id] = (productCounts[item.id] || 0) + (item.quantity || 0);
-                    });
-                } catch (e) { }
-            });
-
-            // Sort all products by frequency
-            const mostOrdered = allProducts
-                .filter(p => !shortcuts.some(s => s.id === p.id)) // Exclude already prioritized shortcuts
-                .map(p => ({ ...p, count: productCounts[p.id] || 0 }))
-                .sort((a, b) => b.count - a.count)
-                .slice(0, 4 - prioritized.length);
-
-            prioritized = [...prioritized, ...mostOrdered];
-        }
 
         // 4. Alphabetical List (Excluding prioritized items)
         const alphabetical = allProducts
@@ -303,12 +317,26 @@ router.post('/products', async (req, res) => {
 router.patch('/products/:id', async (req, res) => {
     try {
         const { id } = req.params;
-        const product = await prisma.product.update({
-            where: { id },
-            data: req.body
-        });
-        res.json(product);
+        const { isShortcut, posPosition, ...rest } = req.body;
+
+        // Update standard fields via Prisma ORM
+        if (Object.keys(rest).length > 0) {
+            await prisma.product.update({ where: { id }, data: rest });
+        }
+
+        // Update shortcut fields via raw SQL (handles schema fields not yet in generated Prisma client)
+        if (isShortcut !== undefined) {
+            const pos = posPosition ?? null;
+            await prisma.$executeRawUnsafe(
+                `UPDATE "Product" SET "isShortcut" = $1, "posPosition" = $2 WHERE "id" = $3`,
+                isShortcut, pos, id
+            );
+        }
+
+        const updated = await prisma.$queryRawUnsafe(`SELECT * FROM "Product" WHERE "id" = $1`, id);
+        res.json(Array.isArray(updated) ? updated[0] : updated);
     } catch (error) {
+        console.error('Product update error:', error);
         res.status(500).json({ error: 'Failed to update product' });
     }
 });
@@ -431,7 +459,9 @@ router.delete('/stocks/:id', async (req, res) => {
 // ============ CATEGORIES ============
 router.get('/categories', async (req, res) => {
     try {
-        const categories = await prisma.category.findMany();
+        const categories = await prisma.category.findMany({
+            orderBy: { name: 'asc' }
+        });
         res.json(categories);
     } catch (error) {
         res.status(500).json({ error: 'Failed to fetch categories' });
@@ -440,9 +470,11 @@ router.get('/categories', async (req, res) => {
 
 router.post('/categories', async (req, res) => {
     try {
-        const { name } = req.body;
-        const category = await prisma.category.create({ data: { name } });
-        res.json(category);
+        const { name, type = 'urunler' } = req.body;
+        const newCategory = await prisma.category.create({
+            data: { name, type }
+        });
+        res.json(newCategory);
     } catch (error) {
         res.status(500).json({ error: 'Failed to create category' });
     }
@@ -503,6 +535,15 @@ router.delete('/workshops/:id', async (req, res) => {
         res.status(500).json({ error: 'Failed to delete workshop' });
     }
 });
+
+// Note: Workshop Definition handlers (GET, POST, PATCH, DELETE) have been moved 
+// to server.ts to bypass Prisma Client stability issues in this file.
+
+
+
+
+
+
 
 // Workshop Registrations
 router.get('/workshops/:id/registrations', async (req, res) => {
@@ -572,6 +613,24 @@ router.post('/workshops/:id/register', async (req, res) => {
             targetWorkshopIds = groupWorkshops.map(w => w.id);
         }
 
+        // TOKEN VALIDATION (Phase 4)
+        let availableTokens: any[] = [];
+        if (customerId && targetWorkshop.definitionId && !rest.overrideTokenCheck) {
+            availableTokens = await prisma.token.findMany({
+                where: {
+                    customerId: customerId,
+                    definitionId: targetWorkshop.definitionId,
+                    status: 'active',
+                    registrationId: null // Unused token
+                }
+            });
+
+            // Ensure they have enough tokens for the specific classes they are registering for
+            if (availableTokens.length < targetWorkshopIds.length) {
+                return res.status(403).json({ error: `Kayıt olmak için yeterli aktif hakkınız yok. Gerekli: ${targetWorkshopIds.length}, Mevcut: ${availableTokens.length}. Lütfen admin ile iletişime geçin.` });
+            }
+        }
+
         const results = [];
 
         // Register for all targets
@@ -594,6 +653,15 @@ router.post('/workshops/:id/register', async (req, res) => {
                     }
                 });
 
+                // Link a token if applicable
+                if (availableTokens.length > 0 && !rest.overrideTokenCheck) {
+                    const tokenToUse = availableTokens.pop();
+                    await prisma.token.update({
+                        where: { id: tokenToUse.id },
+                        data: { registrationId: registration.id }
+                    });
+                }
+
                 // Update workshop enrolled count
                 await prisma.workshop.update({
                     where: { id: wId },
@@ -607,6 +675,174 @@ router.post('/workshops/:id/register', async (req, res) => {
     } catch (error) {
         console.error(error);
         res.status(500).json({ error: 'Registration failed' });
+    }
+});
+
+// Mark Attendance & Consumed Token
+router.post('/workshops/:id/attendance/:registrationId', async (req, res) => {
+    try {
+        const { registrationId } = req.params;
+        const { attended } = req.body; // true/false
+
+        // 1. Update Registration
+        const registration = await prisma.workshopRegistration.update({
+            where: { id: parseInt(registrationId) },
+            data: { attended }
+        });
+
+        // 2. Manage Token Status
+        // Find token linked to this registration
+        const token = await prisma.token.findFirst({
+            where: { registrationId: parseInt(registrationId) }
+        });
+
+        if (token) {
+            // If marking as attended -> used
+            // If unmarking -> active
+            await prisma.token.update({
+                where: { id: token.id },
+                data: {
+                    status: attended ? 'used' : 'active',
+                    usedAt: attended ? new Date() : null
+                }
+            });
+        }
+
+        res.json({ success: true, registration });
+    } catch (error) {
+        console.error('Attendance error:', error);
+        res.status(500).json({ error: 'Failed to update attendance' });
+    }
+});
+
+// Manual Add Frozen Customer
+router.post('/workshops/:id/add-frozen-customer', async (req, res) => {
+    try {
+        const { id } = req.params; // Workshop ID
+        const { customerId } = req.body;
+
+        // 1. Get Workshop Info
+        const workshop = await prisma.workshop.findUnique({
+            where: { id },
+            include: { definition: { include: { schedules: true } } }
+        });
+        if (!workshop) return res.status(404).json({ error: 'Workshop not found' });
+
+        // 2. Find Frozen Tokens for this Definition
+        const tokens = await prisma.token.findMany({
+            where: {
+                customerId,
+                definitionId: workshop.definitionId,
+                status: 'frozen'
+            },
+            orderBy: { validDate: 'asc' }
+        });
+
+        if (tokens.length === 0) {
+            return res.status(400).json({ error: 'No frozen tokens found for this workshop type' });
+        }
+
+        // 3. Unfreeze All & Use One
+        await prisma.$transaction(async (tx) => {
+            // Unfreeze all
+            await tx.token.updateMany({
+                where: { id: { in: tokens.map(t => t.id) } },
+                data: { status: 'active' }
+            });
+
+            // Consume first token for THIS workshop
+            const firstToken = tokens[0];
+            const now = new Date();
+
+            // Link to this workshop registration
+            const reg = await tx.workshopRegistration.create({
+                data: {
+                    workshopId: id,
+                    customerId,
+                    userName: 'Frozen Customer (Manual)', // Will fetch name in FE or join
+                    guestCount: 1,
+                    attended: false,
+                    paid: true,
+                    paymentMethod: 'Package'
+                }
+            });
+
+            // Update first token
+            await tx.token.update({
+                where: { id: firstToken.id },
+                data: {
+                    validDate: new Date(workshop.date), // Set to this workshop date
+                    registrationId: reg.id,
+                    status: 'active' // Will be used when attendance is marked
+                }
+            });
+
+            // Increment enrollment
+            await tx.workshop.update({
+                where: { id },
+                data: { enrolled: { increment: 1 } }
+            });
+
+            // Reschedule Remaining Tokens
+            const remainingTokens = tokens.slice(1);
+            if (remainingTokens.length > 0) {
+                // Calculate new dates starting from NEXT valid session
+                // We use the same helper, but start date is this workshop date
+                const newDates = calculateTokenDates(new Date(workshop.date), remainingTokens.length, workshop.definition.schedules);
+
+                for (let i = 0; i < remainingTokens.length; i++) {
+                    const token = remainingTokens[i];
+                    const dateInfo = newDates[i];
+
+                    if (dateInfo) {
+                        await tx.token.update({
+                            where: { id: token.id },
+                            data: { validDate: dateInfo.date }
+                        });
+
+                        // Try to auto-register for future dates?
+                        // Standard unfreeze logic does this. Let's do it too for consistency.
+                        const dateStr = dateInfo.date.toISOString().split('T')[0];
+                        const futureWorkshop = await tx.workshop.findFirst({
+                            where: {
+                                definitionId: workshop.definitionId,
+                                date: { startsWith: dateStr }
+                            }
+                        });
+
+                        if (futureWorkshop) {
+                            const futureReg = await tx.workshopRegistration.create({
+                                data: {
+                                    workshopId: futureWorkshop.id,
+                                    customerId,
+                                    userName: 'Rescheduled',
+                                    guestCount: 1,
+                                    attended: false,
+                                    paid: true,
+                                    paymentMethod: 'Package'
+                                }
+                            });
+
+                            await tx.token.update({
+                                where: { id: token.id },
+                                data: { registrationId: futureReg.id }
+                            });
+
+                            await tx.workshop.update({
+                                where: { id: futureWorkshop.id },
+                                data: { enrolled: { increment: 1 } }
+                            });
+                        }
+                    }
+                }
+            }
+        });
+
+        res.json({ success: true, message: 'Active and registered' });
+
+    } catch (error) {
+        console.error('Frozen add error:', error);
+        res.status(500).json({ error: 'Failed to add frozen customer' });
     }
 });
 
@@ -765,7 +1001,9 @@ router.get('/analytics/summary', async (req, res) => {
                 createdAt: true,
                 paidTotal: true,
                 total: true,
-                payments: true
+                payments: true,
+                items: true,
+                paidItems: true
             }
         });
 
@@ -801,13 +1039,48 @@ router.get('/analytics/summary', async (req, res) => {
             }
         });
 
+        const discountMap: Record<string, { name: string, count: number, totalDiscount: number }> = {};
+        todaysOrders.forEach((order: any) => {
+            try {
+                // Parse paidItems or items
+                const orderItems = JSON.parse(order.paidItems || order.items || '[]');
+                if (Array.isArray(orderItems)) {
+                    orderItems.forEach((item: any) => {
+                        const originalPrice = item.originalPrice !== undefined ? item.originalPrice : item.price;
+                        let isIkram = item.price === 0 && originalPrice > 0;
+                        if (item.name && item.name.includes('(İkram)')) isIkram = true;
+
+                        if (originalPrice > item.price || isIkram) {
+                            const discountAmount = (originalPrice - item.price) * (item.quantity || 1);
+                            if (discountAmount > 0) {
+                                // Clean name for display if it has (İkram) appended
+                                const cleanName = item.name.replace(' (İkram)', '');
+                                if (!discountMap[cleanName]) {
+                                    discountMap[cleanName] = { name: cleanName, count: 0, totalDiscount: 0 };
+                                }
+                                discountMap[cleanName].count += (item.quantity || 1);
+                                discountMap[cleanName].totalDiscount += discountAmount;
+                            }
+                        }
+                    });
+                }
+            } catch (e) {
+                // ignore parsing errors
+            }
+        });
+
+        const topDiscountedProducts = Object.values(discountMap)
+            .sort((a, b) => b.totalDiscount - a.totalDiscount)
+            .slice(0, 10);
+
         res.json({
             totalOrders: todayCount,
             totalRevenue: todayRevenue,
             averageOrder: averageOrder,
             allTimeRevenue: totalRevenue,
             allTimeOrders: totalOrders,
-            topProducts: [],
+            topProducts: [], // Existing logic doesn't calculate topProducts robustly yet unless needed elsewhere
+            topDiscountedProducts: topDiscountedProducts,
             dailyStats: [],
             paymentMethods: paymentMethods
         });
@@ -820,6 +1093,7 @@ router.get('/analytics/summary', async (req, res) => {
             allTimeRevenue: 0,
             allTimeOrders: 0,
             topProducts: [],
+            topDiscountedProducts: [],
             dailyStats: [],
             paymentMethods: { cash: 0, credit: 0, debit: 0 }
         });
@@ -1013,7 +1287,17 @@ router.get('/auth/me', async (req, res) => {
     }
 });
 
-// ============ CUSTOMER CATEGORIES ============
+
+router.post('/debug/finalize-attendance', async (req, res) => {
+    try {
+        const { finalizeAttendance } = await import('./cron');
+        await finalizeAttendance();
+        res.json({ success: true, message: 'Attendance finalization triggered' });
+    } catch (e) {
+        console.error('[DEBUG] Finalization error:', e);
+        res.status(500).json({ error: 'Failed to finalize' });
+    }
+});
 router.get('/customer-categories', async (req, res) => {
     try {
         const categories = await prisma.customerCategory.findMany({
@@ -1062,27 +1346,32 @@ router.delete('/customer-categories/:id', async (req, res) => {
 // ============ CUSTOMERS ============
 router.get('/customers', async (req, res) => {
     try {
-        const customers = await prisma.customer.findMany({
-            include: {
-                orders: {
-                    select: { id: true, total: true, paidTotal: true, status: true }
-                },
-                registrations: {
-                    include: {
-                        workshop: { select: { date: true, price: true, title: true } }
-                    }
-                },
-                category: true
-            }
-        });
+        const baseInclude = {
+            orders: {
+                select: { id: true, total: true, paidTotal: true, status: true }
+            },
+            registrations: {
+                include: {
+                    workshop: { select: { date: true, price: true, title: true } }
+                }
+            },
+            category: true
+        };
+
+        let customers: any[];
+        try {
+            customers = await prisma.customer.findMany({
+                include: { ...baseInclude, tokens: { select: { id: true, status: true } } }
+            });
+        } catch {
+            // Fallback: tokens relation not available in this Prisma client version
+            customers = await prisma.customer.findMany({ include: baseInclude });
+        }
 
         const enhanced = customers.map((c: any) => {
-            // Recalculate Stats Dynamically
             const ordersCount = c.orders.length;
             const workshopsAttended = c.registrations.filter((r: any) => r.attended).length;
 
-            // Total Spent: Paid Orders + Paid Workshops
-            // Total Spent: Paid Orders + Paid Workshops
             const ordersTotal = c.orders.reduce((sum: number, o: any) => sum + (Number(o.paidTotal) || 0), 0);
 
             const workshopsTotal = c.registrations.reduce((sum: number, r: any) => {
@@ -1093,42 +1382,38 @@ router.get('/customers', async (req, res) => {
             }, 0);
 
             const totalSpent = ordersTotal + workshopsTotal;
-            // Diagnostic log
-            if (c.email === 'ibrahimm1@hornpiper.com') {
-                console.log(`[Diagnostic] Customer ${c.email}: OrdersTotal=${ordersTotal}, WorkshopsTotal=${workshopsTotal}, FinalTotal=${totalSpent}`);
-            }
-            // console.log(`Debug Customer ${c.name}: Orders=${ordersTotal}, Workshops=${workshopsTotal}, Total=${totalSpent}`);
 
-
-            // Debt: If any order is not 'tamamlandı' and not fully paid? 
-            // Or strict: paidTotal < total.
             const hasDebt = c.orders.some((o: any) => o.paidTotal < o.total);
 
-            // Absenteeism: Registered for past workshop but attended is false
             const hasAbsenteeism = c.registrations.some((r: any) => {
-                // Date string format depends on what's saved. Assuming ISO or parseable.
                 if (!r.workshop?.date) return false;
                 const workshopDate = new Date(r.workshop.date);
                 const now = new Date();
-                // If workshop was yesterday or earlier, and not attended
                 return workshopDate < now && !r.attended;
             });
 
-            const { orders, registrations, ...rest } = c;
-            // Overwrite stored values with calculated ones
+            // Token archiving: check if customer has any remaining active tokens
+            const totalTokens = (c.tokens || []).length;
+            const activeTokens = (c.tokens || []).filter((t: any) => t.status === 'active' || t.status === 'frozen').length;
+            const hasActiveTokens = activeTokens > 0;
+
+            const { orders, registrations, tokens, ...rest } = c;
             return {
                 ...rest,
                 totalSpent,
                 ordersCount,
                 workshopsAttended,
                 hasDebt,
-                hasAbsenteeism
+                hasAbsenteeism,
+                hasActiveTokens,
+                remainingTokens: activeTokens,
+                totalTokens
             };
         });
 
         res.json(enhanced);
     } catch (error) {
-        console.error(error); // Log error
+        console.error(error);
         res.status(500).json({ error: 'Failed to fetch customers' });
     }
 });
@@ -1197,6 +1482,257 @@ router.get('/customers/:id/workshops', async (req, res) => {
         res.json(registrations);
     } catch (error) {
         res.status(500).json({ error: 'Failed to fetch customer workshops' });
+    }
+});
+
+// ============ CUSTOMER TOKENS (CRM) ============
+
+router.get('/customers/:id/tokens', async (req, res) => {
+    try {
+        const { id } = req.params;
+        const tokens = await prisma.token.findMany({
+            where: { customerId: id },
+            include: { definition: true },
+            orderBy: { validDate: 'asc' }
+        });
+
+        // Group by definition
+        const grouped: Record<string, any> = {};
+
+        tokens.forEach(token => {
+            const defId = token.definitionId || 'generic';
+            if (!grouped[defId]) {
+                grouped[defId] = {
+                    definitionId: defId,
+                    definitionName: token.definition?.name || 'Genel Hak',
+                    totalTokens: 0,
+                    usedTokens: 0,
+                    remainingTokens: 0,
+                    pendingTokens: 0,
+                    status: 'active', // Default
+                    tokens: [] // Optional: send tokens details?
+                };
+            }
+
+            grouped[defId].totalTokens++;
+            grouped[defId].tokens.push(token);
+            // Check status
+            if (token.status === 'used') {
+                grouped[defId].usedTokens++;
+            } else if (token.status === 'active' || token.status === 'frozen') {
+                grouped[defId].remainingTokens++;
+                if (token.status === 'frozen') {
+                    grouped[defId].status = 'frozen';
+                }
+            } else if (token.status === 'pending_approval') {
+                grouped[defId].pendingTokens++;
+                // If the entire group is pending, we can mark the top status as pending
+                if (grouped[defId].remainingTokens === 0) grouped[defId].status = 'pending_approval';
+            }
+        });
+
+        res.json(Object.values(grouped));
+    } catch (error) {
+        console.error('Error fetching tokens:', error);
+        res.status(500).json({ error: 'Failed to fetch customer tokens' });
+    }
+});
+
+router.post('/customers/:id/tokens/:tokenId/approve', async (req, res) => {
+    try {
+        const { id, tokenId } = req.params;
+        const token = await prisma.token.update({
+            where: { id: tokenId, customerId: id },
+            data: { status: 'active' }
+        });
+        res.json({ success: true, token });
+    } catch (error) {
+        console.error('Approve error:', error);
+        res.status(500).json({ error: 'Failed to approve token' });
+    }
+});
+
+router.post('/customers/:id/tokens/:tokenId/deduct', async (req, res) => {
+    try {
+        const { id, tokenId } = req.params;
+        const token = await prisma.token.update({
+            where: { id: tokenId, customerId: id },
+            data: { status: 'used', usedAt: new Date() }
+        });
+        res.json({ success: true, token });
+    } catch (error) {
+        console.error('Deduct error:', error);
+        res.status(500).json({ error: 'Failed to deduct token' });
+    }
+});
+
+router.delete('/customers/:id/tokens/:tokenId', async (req, res) => {
+    try {
+        const { id, tokenId } = req.params;
+        await prisma.token.delete({
+            where: { id: tokenId, customerId: id }
+        });
+        res.json({ success: true });
+    } catch (error) {
+        console.error('Delete token error:', error);
+        res.status(500).json({ error: 'Failed to delete token' });
+    }
+});
+
+router.post('/customers/:id/tokens/freeze', async (req, res) => {
+    try {
+        const { id } = req.params;
+        const { definitionId } = req.body;
+
+        // 1. Get tokens to freeze (active ones)
+        const tokens = await prisma.token.findMany({
+            where: {
+                customerId: id,
+                definitionId,
+                status: 'active'
+            }
+        });
+
+        if (tokens.length === 0) {
+            return res.json({ success: true, message: 'No active tokens to freeze' });
+        }
+
+        // 2. Update status to frozen
+        await prisma.token.updateMany({
+            where: { id: { in: tokens.map(t => t.id) } },
+            data: { status: 'frozen' }
+        });
+
+        // 3. Cancel/Delete future registrations linked to these tokens
+        // Check for tokens that have a registrationId
+        const registrationIds = tokens
+            .filter(t => t.registrationId)
+            .map(t => t.registrationId) as number[];
+
+        if (registrationIds.length > 0) {
+            // Delete registrations. 
+            // Note: If we delete registration, we should ensure token's registrationId is cleared (if not cascade).
+            // But strict relation might fail if foreign key constraint exists.
+            // Let's rely on Prisma or explicit update.
+
+            // First clear token references to registrations
+            await prisma.token.updateMany({
+                where: { id: { in: tokens.map(t => t.id) } },
+                data: { registrationId: null }
+            });
+
+            // Then delete registrations
+            await prisma.workshopRegistration.deleteMany({
+                where: { id: { in: registrationIds } }
+            });
+        }
+
+        res.json({ success: true, frozenCount: tokens.length });
+    } catch (error) {
+        console.error('Freeze error:', error);
+        res.status(500).json({ error: 'Failed to freeze tokens' });
+    }
+});
+
+router.post('/customers/:id/tokens/unfreeze', async (req, res) => {
+    try {
+        const { id } = req.params;
+        const { definitionId } = req.body;
+
+        // 1. Get frozen tokens
+        const tokens = await prisma.token.findMany({
+            where: {
+                customerId: id,
+                definitionId,
+                status: 'frozen'
+            },
+            orderBy: { validDate: 'asc' }
+        });
+
+        if (tokens.length === 0) {
+            return res.json({ success: true, message: 'No frozen tokens to unfreeze' });
+        }
+
+        // 2. Get Definition Schedule
+        const definition = await prisma.workshopDefinition.findUnique({
+            where: { id: definitionId },
+            include: { schedules: true }
+        });
+
+        if (!definition || definition.schedules.length === 0) {
+            return res.status(400).json({ error: 'Definition or schedule not found' });
+        }
+
+        // 3. Unfreeze (Update status)
+        await prisma.token.updateMany({
+            where: { id: { in: tokens.map(t => t.id) } },
+            data: { status: 'active' }
+        });
+
+        // 4. Auto-Schedule (Calculate new dates)
+        // Start from NOW
+        const start = new Date();
+        const newDates = calculateTokenDates(start, tokens.length, definition.schedules);
+
+        // 5. Update Tokens with New Dates & Create Registrations
+        await prisma.$transaction(async (tx) => {
+            for (let i = 0; i < tokens.length; i++) {
+                const token = tokens[i];
+                const newDateInfo = newDates[i];
+                if (!newDateInfo) break; // Should match count
+
+                // Fetch Customer Name
+                const customerRecord = await tx.customer.findUnique({ where: { id } });
+
+                // Try to Register
+                const dateStr = newDateInfo.date.toISOString().split('T')[0];
+                const workshop = await tx.workshop.findFirst({
+                    where: {
+                        definitionId,
+                        date: { startsWith: dateStr }
+                    }
+                });
+
+                let registrationIdToLink = null;
+
+                if (workshop) {
+                    const reg = await tx.workshopRegistration.create({
+                        data: {
+                            workshopId: workshop.id,
+                            customerId: id,
+                            userName: customerRecord?.name || 'Customer',
+                            guestCount: 1,
+                            attended: false,
+                            paid: true,
+                            paymentMethod: 'Package'
+                        }
+                    });
+
+                    registrationIdToLink = reg.id;
+
+                    // Increment enrollment
+                    await tx.workshop.update({
+                        where: { id: workshop.id },
+                        data: { enrolled: { increment: 1 } }
+                    });
+                }
+
+                // Update Token Date and Registration Link
+                await tx.token.update({
+                    where: { id: token.id },
+                    data: {
+                        validDate: newDateInfo.date,
+                        registrationId: registrationIdToLink
+                    }
+                });
+
+            }
+        });
+
+        res.json({ success: true, unfrozenCount: tokens.length });
+    } catch (error) {
+        console.error('Unfreeze error:', error);
+        res.status(500).json({ error: 'Failed to unfreeze tokens' });
     }
 });
 
@@ -1398,13 +1934,52 @@ router.post('/orders/:id/pay-selected', async (req, res) => {
                 where: { id: finalOrder.customerId },
                 data: {
                     totalSpent: { increment: paymentAmount },
-                    // If this payment completes the order, we could increment ordersCount here or strictly once per order.
-                    // The requirement says "Orders... must be added to their profile only upon successful payment".
-                    // Let's increment ordersCount only when the order becomes 'tamamlandı'.
                     ordersCount: isFullyPaid ? { increment: 1 } : undefined,
                     lastVisit: new Date().toISOString()
                 }
             });
+
+            // Token Allocation Logic for Workshops
+            for (const selection of selectedItems) {
+                const item = currentItems.find(i => i.id === selection.id) || paidItems.find(p => p.id === selection.id);
+                if (item && item.category) {
+                    let tokensToAllocate = 0;
+                    if (item.category === 'Aylık Atölye' || item.category === 'Aylik Atolye') {
+                        tokensToAllocate = 4 * selection.quantity;
+                    } else if (item.category === 'Özel Etkinlik' || item.category === 'Ozel Etkinlik') {
+                        tokensToAllocate = 1 * selection.quantity;
+                    }
+
+                    if (tokensToAllocate > 0) {
+                        try {
+                            // Find the definition id based on product name/category. 
+                            // Since POS items don't have a strict definitionId link, we try to match by name or fallback.
+                            // For a robust system, products table should have a `definitionId` column, but for now we create generic active tokens.
+                            const defaultDef = await prisma.workshopDefinition.findFirst({
+                                where: { name: item.name }
+                            });
+
+                            const defId = defaultDef ? defaultDef.id : (await prisma.workshopDefinition.findFirst())?.id;
+
+                            if (defId) {
+                                const newTokens = Array.from({ length: tokensToAllocate }).map(() => ({
+                                    customerId: finalOrder.customerId!,
+                                    definitionId: defId,
+                                    validDate: new Date(), // They have to be mapped later or by unfreeze
+                                    status: 'active'
+                                }));
+
+                                await prisma.token.createMany({
+                                    data: newTokens
+                                });
+                                console.log(`Allocated ${tokensToAllocate} tokens for ${item.name} to customer ${finalOrder.customerId}`);
+                            }
+                        } catch (e) {
+                            console.error('Failed to allocate tokens for POS order:', e);
+                        }
+                    }
+                }
+            }
         }
 
         res.json(finalOrder);
@@ -1464,6 +2039,44 @@ router.post('/orders/:id/pay-all', async (req, res) => {
                     lastVisit: new Date().toISOString()
                 }
             });
+
+            // Token Allocation Logic for Workshops
+            for (const item of items) {
+                if (item.category) {
+                    let tokensToAllocate = 0;
+                    if (item.category === 'Aylık Atölye' || item.category === 'Aylik Atolye') {
+                        tokensToAllocate = 4 * item.quantity;
+                    } else if (item.category === 'Özel Etkinlik' || item.category === 'Ozel Etkinlik') {
+                        tokensToAllocate = 1 * item.quantity;
+                    }
+
+                    if (tokensToAllocate > 0) {
+                        try {
+                            const defaultDef = await prisma.workshopDefinition.findFirst({
+                                where: { name: item.name }
+                            });
+
+                            const defId = defaultDef ? defaultDef.id : (await prisma.workshopDefinition.findFirst())?.id;
+
+                            if (defId) {
+                                const newTokens = Array.from({ length: tokensToAllocate }).map(() => ({
+                                    customerId: updatedOrder.customerId!,
+                                    definitionId: defId,
+                                    validDate: new Date(),
+                                    status: 'active'
+                                }));
+
+                                await prisma.token.createMany({
+                                    data: newTokens
+                                });
+                                console.log(`Allocated ${tokensToAllocate} tokens for ${item.name} to customer ${updatedOrder.customerId}`);
+                            }
+                        } catch (e) {
+                            console.error('Failed to allocate tokens for POS order:', e);
+                        }
+                    }
+                }
+            }
         }
 
         res.json(updatedOrder);

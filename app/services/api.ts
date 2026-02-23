@@ -5,7 +5,7 @@
 const getApiBase = () => {
     if (typeof window === 'undefined') {
         // Server-side rendering: use localhost directly
-        return 'http://localhost:2804';
+        return 'http://localhost:3101';
     }
 
     const hostname = window.location.hostname;
@@ -22,7 +22,7 @@ const getApiBase = () => {
     }
 
     // For production domains: use relative URLs
-    // Nginx must be configured to proxy /api/* to localhost:2804
+    // Nginx must be configured to proxy /api/* to localhost:3101
     return '';
 };
 
@@ -91,6 +91,10 @@ export const productsAPI = {
         method: 'PATCH',
         body: JSON.stringify(product),
     }),
+    setShortcut: (id: string, isShortcut: boolean, posPosition?: number) => apiFetch<Product>(`/api/products/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ isShortcut, posPosition: isShortcut ? (posPosition ?? null) : null }),
+    }),
     delete: (id: string) => apiFetch<{ success: boolean }>(`/api/products/${id}`, {
         method: 'DELETE',
     }),
@@ -104,13 +108,14 @@ export const productsAPI = {
 export interface Category {
     id: number;
     name: string;
+    type?: 'menu' | 'urunler';
 }
 
 export const categoriesAPI = {
     getAll: () => apiFetch<Category[]>('/api/categories'),
-    create: (name: string) => apiFetch<Category>('/api/categories', {
+    create: (name: string, type: 'menu' | 'urunler' = 'urunler') => apiFetch<Category>('/api/categories', {
         method: 'POST',
-        body: JSON.stringify({ name }),
+        body: JSON.stringify({ name, type }),
     }),
     update: (id: number, name: string) => apiFetch<Category>(`/api/categories/${id}`, {
         method: 'PATCH',
@@ -122,6 +127,20 @@ export const categoriesAPI = {
 };
 
 // ============ WORKSHOPS ============
+export interface WorkshopDefinition {
+    id: string;
+    name: string;
+    description: string | null;
+    price: number;
+    duration: number;
+    capacity: number;
+    image: string | null;
+    active: boolean;
+    type: 'monthly' | 'special';
+    schedules?: { dayOfWeek: number; time: string; endTime: string }[];
+    createdAt: string;
+}
+
 export interface Workshop {
     id: string;
     title: string;
@@ -136,6 +155,7 @@ export interface Workshop {
     description: string;
     image?: string;
     groupId?: string;
+    definitionId?: string;
 }
 
 export const workshopsAPI = {
@@ -151,7 +171,7 @@ export const workshopsAPI = {
     delete: (id: string) => apiFetch<{ success: boolean }>(`/api/workshops/${id}`, {
         method: 'DELETE',
     }),
-    register: (id: string, data: { userId: string; userName: string; phone?: string; email?: string; guestCount: number; guestNames: string[] }) =>
+    register: (id: string, data: { userId?: string; customerId?: string; userName: string; phone?: string; email?: string; guestCount: number; guestNames: string[]; overrideTokenCheck?: boolean }) =>
         apiFetch<{ success: boolean }>(`/api/workshops/${id}/register`, {
             method: 'POST',
             body: JSON.stringify(data),
@@ -171,6 +191,30 @@ export const workshopsAPI = {
             method: 'PATCH',
             body: JSON.stringify(data),
         }),
+    // CRM Attendance
+    markAttendance: (workshopId: string, registrationId: number, attended: boolean) => apiFetch<{ success: boolean }>(`/api/workshops/${workshopId}/attendance/${registrationId}`, {
+        method: 'POST',
+        body: JSON.stringify({ attended }),
+    }),
+    addFrozenCustomer: (workshopId: string, customerId: string) => apiFetch<{ success: boolean }>(`/api/workshops/${workshopId}/add-frozen-customer`, {
+        method: 'POST',
+        body: JSON.stringify({ customerId }),
+    }),
+};
+
+export const workshopDefinitionsAPI = {
+    getAll: () => apiFetch<WorkshopDefinition[]>('/api/workshop-definitions'),
+    create: (data: Partial<WorkshopDefinition>) => apiFetch<WorkshopDefinition>('/api/workshop-definitions', {
+        method: 'POST',
+        body: JSON.stringify(data),
+    }),
+    delete: (id: string) => apiFetch<{ success: boolean }>(`/api/workshop-definitions/${id}`, {
+        method: 'DELETE',
+    }),
+    update: (id: string, data: any) => apiFetch<any>(`/api/workshop-definitions/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(data),
+    }),
 };
 
 
@@ -295,6 +339,9 @@ export interface Customer {
     note?: string;
     hasDebt?: boolean;
     hasAbsenteeism?: boolean;
+    hasActiveTokens?: boolean;
+    remainingTokens?: number;
+    totalTokens?: number;
     categoryId?: number;
     category?: { id: number; name: string };
 }
@@ -314,6 +361,35 @@ export const customersAPI = {
     }),
     getOrders: (id: string) => apiFetch<Order[]>(`/api/customers/${id}/orders`),
     getWorkshops: (id: string) => apiFetch<any[]>(`/api/customers/${id}/workshops`),
+    // CRM Token Management
+    getTokens: (id: string) => apiFetch<any[]>(`/api/customers/${id}/tokens`),
+    approveToken: (customerId: string, tokenId: string) => apiFetch<{ success: boolean; token: any }>(`/api/customers/${customerId}/tokens/${tokenId}/approve`, {
+        method: 'POST'
+    }),
+    deductToken: (customerId: string, tokenId: string) => apiFetch<{ success: boolean; token: any }>(`/api/customers/${customerId}/tokens/${tokenId}/deduct`, {
+        method: 'POST'
+    }),
+    deleteToken: (customerId: string, tokenId: string) => apiFetch<{ success: boolean }>(`/api/customers/${customerId}/tokens/${tokenId}`, {
+        method: 'DELETE'
+    }),
+    freezeTokens: (id: string, definitionId: string) => apiFetch<{ success: boolean; frozenCount: number }>(`/api/customers/${id}/tokens/freeze`, {
+        method: 'POST',
+        body: JSON.stringify({ definitionId })
+    }),
+    unfreezeTokens: (id: string, definitionId: string) => apiFetch<{ success: boolean; unfrozenCount: number }>(`/api/customers/${id}/tokens/unfreeze`, {
+        method: 'POST',
+        body: JSON.stringify({ definitionId })
+    }),
+    // Purchase (Add Tokens)
+    purchasePackage: (customerId: string, definitionId: string, packageCount: number = 1, tokenCount?: number, date?: string) => apiFetch<any>(`/api/workshop-definitions/${definitionId}/purchase`, {
+        method: 'POST',
+        body: JSON.stringify({
+            customerId,
+            purchaseDate: date || new Date().toISOString(),
+            packageCount,
+            tokenCount
+        })
+    })
 };
 
 // ============ CUSTOMER CATEGORIES ============

@@ -124,18 +124,38 @@ export default function AnalyticsPage() {
 
         // 4. Calculate Top Products (using PAID items)
         const productCounts: Record<string, { count: number; revenue: number }> = {};
+        const discountMap: Record<string, { count: number; totalDiscount: number }> = {};
+
         filteredOrders.forEach(order => {
             try {
-                const itemsStr = order.paidItems && order.paidItems !== '[]' ? order.paidItems : '[]';
+                // Determine which items to use. If paidItems is available and not empty, use that, else use items.
+                const itemsStr = order.paidItems && order.paidItems !== '[]' ? order.paidItems : (order.items || '[]');
                 const items = JSON.parse(itemsStr);
 
                 items.forEach((item: any) => {
                     const name = item.name || 'Unknown';
+                    const originalPrice = item.originalPrice !== undefined ? item.originalPrice : item.price;
+
                     if (!productCounts[name]) {
                         productCounts[name] = { count: 0, revenue: 0 };
                     }
                     productCounts[name].count += (item.quantity || 0);
                     productCounts[name].revenue += (item.price || 0) * (item.quantity || 0);
+
+                    let isIkram = item.price === 0 && originalPrice > 0;
+                    if (item.name && item.name.includes('(İkram)')) isIkram = true;
+
+                    if (originalPrice > item.price || isIkram) {
+                        const discountAmount = (originalPrice - item.price) * (item.quantity || 1);
+                        if (discountAmount > 0) {
+                            const cleanName = name.replace(' (İkram)', '');
+                            if (!discountMap[cleanName]) {
+                                discountMap[cleanName] = { count: 0, totalDiscount: 0 };
+                            }
+                            discountMap[cleanName].count += (item.quantity || 1);
+                            discountMap[cleanName].totalDiscount += discountAmount;
+                        }
+                    }
                 });
             } catch (e) { }
         });
@@ -150,6 +170,17 @@ export default function AnalyticsPage() {
             .sort((a, b) => b.quantity - a.quantity) // Sort by quantity sold
             .slice(0, 5)
             .map((p, i) => ({ ...p, rank: i + 1, category: 'Genel' }));
+
+        const topDiscountedProducts = Object.entries(discountMap)
+            .map(([name, data]) => ({
+                name,
+                count: data.count,
+                totalDiscountRaw: data.totalDiscount,
+                totalDiscount: `₺${data.totalDiscount.toLocaleString('tr-TR', { maximumFractionDigits: 0 })}`
+            }))
+            .sort((a, b) => b.totalDiscountRaw - a.totalDiscountRaw)
+            .slice(0, 5)
+            .map((p, i) => ({ ...p, rank: i + 1 }));
 
 
         // 5. Calculate Takeaway Stats (tableNumber = 0 or null) - Same logic as POS
@@ -215,7 +246,8 @@ export default function AnalyticsPage() {
             takeawayRevenue,
             paymentMethods,
             complimentaryCount,
-            acquisitionStats
+            acquisitionStats,
+            topDiscountedProducts
         };
     }, [orders, selectedPeriod, customers]);
 
@@ -585,6 +617,55 @@ export default function AnalyticsPage() {
                     </div>
                 )}
             </div>
-        </div>
+
+            {/* Top Discounted Products Table */}
+            <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
+                <div className="p-6 border-b border-gray-100 flex justify-between items-center">
+                    <h3 className="text-lg font-bold text-gray-800 uppercase">En Çok İndirim Uygulanan / İkram Edilen Ürünler</h3>
+                    <div className="flex items-center justify-center bg-orange-100 text-orange-600 px-3 py-1 rounded-full border border-orange-200 shadow-sm">
+                        <span className="text-xs font-bold whitespace-nowrap">Döneme Göre</span>
+                    </div>
+                </div>
+                {processedData.topDiscountedProducts.length > 0 ? (
+                    <div className="overflow-x-auto">
+                        <table className="w-full text-sm text-left">
+                            <thead className="text-xs text-gray-500 uppercase bg-gray-50/50">
+                                <tr>
+                                    <th className="px-6 py-3 font-semibold text-center w-16">SIRA</th>
+                                    <th className="px-6 py-3 font-semibold">ÜRÜN</th>
+                                    <th className="px-6 py-3 font-semibold text-center">ADET</th>
+                                    <th className="px-6 py-3 font-semibold text-right">T. İNDİRİM</th>
+                                </tr>
+                            </thead>
+                            <tbody className="divide-y divide-gray-100">
+                                {processedData.topDiscountedProducts.map((product) => (
+                                    <tr key={product.rank} className="hover:bg-gray-50/50 transition-colors">
+                                        <td className="px-6 py-4 text-center font-bold text-gray-400">
+                                            #{product.rank}
+                                        </td>
+                                        <td className="px-6 py-4 font-bold text-gray-900">
+                                            {product.name}
+                                        </td>
+                                        <td className="px-6 py-4 text-center">
+                                            <span className="inline-block px-2 py-1 bg-gray-100 rounded text-xs font-bold text-gray-600">
+                                                {product.count}
+                                            </span>
+                                        </td>
+                                        <td className="px-6 py-4 text-right font-mono font-medium text-orange-600">
+                                            {product.totalDiscount}
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                ) : (
+                    <div className="p-12 text-center text-gray-400 flex flex-col items-center gap-3">
+                        <span className="text-4xl opacity-50">🏷️</span>
+                        <span>Bu dönemde indirimli veya ikram ürün bulunmamaktadır.</span>
+                    </div>
+                )}
+            </div>
+        </div >
     );
 }

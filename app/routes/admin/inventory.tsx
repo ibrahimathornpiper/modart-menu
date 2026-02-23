@@ -146,7 +146,7 @@ export default function InventoryPage() {
         <div className="space-y-8">
             {/* Header */}
             <div>
-                <h2 className="text-2xl font-bold text-gray-800">ENVANTER & STOK TAKİBİ</h2>
+                <h2 className="text-2xl font-bold text-gray-800">KAYNAK VE STOK YÖNETİM MERKEZİ</h2>
                 <p className="text-gray-500 text-sm">Teslimat entegrasyonu ile otomatik stok yönetimi</p>
             </div>
 

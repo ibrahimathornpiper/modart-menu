@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { HiOutlineMagnifyingGlass, HiOutlineXMark, HiOutlineSparkles, HiOutlinePencilSquare, HiOutlineTrash, HiOutlineUser, HiOutlineShoppingBag, HiOutlineCalendar, HiChevronUp, HiChevronDown } from "react-icons/hi2";
-import { customersAPI, workshopsAPI, customerCategoriesAPI, type Customer, type Order, type CustomerCategory } from '../../services/api';
+import { customersAPI, workshopsAPI, customerCategoriesAPI, workshopDefinitionsAPI, type Customer, type Order, type CustomerCategory } from '../../services/api';
 import { useConfirm } from '../../context/ConfirmContext';
 import { useToast } from '../../context/ToastContext';
 
@@ -17,7 +17,10 @@ export default function CustomersPage() {
     const [loading, setLoading] = useState(true);
     const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
     const [customerOrders, setCustomerOrders] = useState<Order[]>([]);
+    const [customerTokens, setCustomerTokens] = useState<any[]>([]);
+    const [definitions, setDefinitions] = useState<any[]>([]);
     const [customerWorkshops, setCustomerWorkshops] = useState<any[]>([]);
+
     const [selectedTab, setSelectedTab] = useState<'profile' | 'orders' | 'workshops'>('profile');
     const [isEditModalOpen, setIsEditModalOpen] = useState(false);
     const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
@@ -25,6 +28,11 @@ export default function CustomersPage() {
     const [expandedOrderId, setExpandedOrderId] = useState<number | null>(null);
     const [sortField, setSortField] = useState<keyof Customer | 'category'>('name');
     const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
+    const [archiveFilter, setArchiveFilter] = useState<'active' | 'archived' | 'all'>('active');
+    const [assignmentSearchQuery, setAssignmentSearchQuery] = useState('');
+    const [selectedWorkshopForAssignment, setSelectedWorkshopForAssignment] = useState<string>('');
+    const [showAvailableWorkshops, setShowAvailableWorkshops] = useState(true);
+    const [showPastWorkshops, setShowPastWorkshops] = useState(true);
 
     const toggleOrder = (orderId: number) => {
         if (expandedOrderId === orderId) {
@@ -51,6 +59,8 @@ export default function CustomersPage() {
         source: 'Manual',
     });
 
+    const [availableWorkshops, setAvailableWorkshops] = useState<any[]>([]);
+
     useEffect(() => {
         loadData();
     }, []);
@@ -58,12 +68,21 @@ export default function CustomersPage() {
     const loadData = async () => {
         setLoading(true);
         try {
-            const [customersData, categoriesData] = await Promise.all([
+            const [customersData, categoriesData, definitionsData, workshopsData] = await Promise.all([
                 customersAPI.getAll(),
-                customerCategoriesAPI.getAll()
+                customerCategoriesAPI.getAll(),
+                workshopDefinitionsAPI.getAll(),
+                workshopsAPI.getAll()
             ]);
             setCustomers(customersData);
             setCategories(categoriesData);
+            setDefinitions(definitionsData);
+
+            // Generate list of upcoming active workshops for registration
+            const now = new Date();
+            const upcoming = workshopsData.filter((w: any) => new Date(w.date) >= now && w.status === 'active');
+            setAvailableWorkshops(upcoming);
+
         } catch (error) {
             console.error('Failed to load data:', error);
         } finally {
@@ -75,8 +94,10 @@ export default function CustomersPage() {
         try {
             const data = await customersAPI.getAll();
             setCustomers(data);
+            return data;
         } catch (error) {
             console.error('Failed to load customers:', error);
+            return null;
         }
     };
 
@@ -92,6 +113,17 @@ export default function CustomersPage() {
                 c.email.toLowerCase().includes(searchQuery.toLowerCase()) ||
                 (c.phone || '').includes(searchQuery);
             return matchesFilter && matchesSearch;
+        })
+        .filter(c => {
+            if (archiveFilter === 'all') return true;
+            const hasTokens = (c as any).hasActiveTokens;
+            const totalTokens = (c as any).totalTokens || 0;
+            if (archiveFilter === 'active') {
+                // Show customers who have active tokens OR have never had tokens (non-workshop customers)
+                return hasTokens || totalTokens === 0;
+            }
+            // archived: show only customers who had tokens but all are consumed
+            return !hasTokens && totalTokens > 0;
         })
         .sort((a, b) => {
             let aValue: any = a[sortField as keyof Customer];
@@ -143,12 +175,14 @@ export default function CustomersPage() {
     const handleEditClick = async (customer: Customer) => {
         setSelectedCustomer(customer);
         try {
-            const [orders, workshops] = await Promise.all([
+            const [orders, workshops, tokens] = await Promise.all([
                 customersAPI.getOrders(customer.id),
-                customersAPI.getWorkshops(customer.id)
+                customersAPI.getWorkshops(customer.id),
+                customersAPI.getTokens(customer.id)
             ]);
             setCustomerOrders(orders);
             setCustomerWorkshops(workshops);
+            setCustomerTokens(tokens);
         } catch (error) {
             console.error('Failed to load customer details', error);
             setCustomerOrders([]);
@@ -278,6 +312,235 @@ export default function CustomersPage() {
         }
     };
 
+    // CRM Handlers
+    const handleFreezeTokens = async (definitionId: string) => {
+        if (!selectedCustomer) return;
+        showConfirm('Bu paketi dondurmak istediğinize emin misiniz? Gelecek katılımlar iptal edilecektir.', async () => {
+            try {
+                await customersAPI.freezeTokens(selectedCustomer.id, definitionId);
+                const updatedTokens = await customersAPI.getTokens(selectedCustomer.id);
+                setCustomerTokens(updatedTokens);
+                await loadCustomers(); // Refresh the main table list for active token counts
+                showToast('Paket donduruldu', 'success');
+            } catch (e) {
+                showAlert('Dondurma başarısız: ' + (e as Error).message, 'error');
+            }
+        });
+    };
+
+    const handleDeleteToken = async () => {
+        if (!selectedCustomer) return;
+        showConfirm('1 atölye hakkını silmek istediğinize emin misiniz? Bu işlem geri alınamaz.', async () => {
+            try {
+                // Find any active token across all groups to delete manually
+                let activeToken = null;
+                for (const group of customerTokens) {
+                    const found = group.tokens?.find((t: any) => t.status === 'active');
+                    if (found) {
+                        activeToken = found;
+                        break;
+                    }
+                }
+
+                if (!activeToken) {
+                    return showAlert('Silinmek için uygun aktif hak bulunamadı.', 'error');
+                }
+
+                await customersAPI.deleteToken(selectedCustomer.id, activeToken.id);
+
+                const updatedTokens = await customersAPI.getTokens(selectedCustomer.id);
+                setCustomerTokens(updatedTokens);
+
+                // Refresh customer list in background to sync main table
+                const latestCustomers = await loadCustomers();
+
+                // Sync selectedCustomer profile so Atölye Hakkı updates instantly
+                if (latestCustomers) {
+                    const updatedProfile = latestCustomers.find((c: Customer) => c.id === selectedCustomer.id);
+                    if (updatedProfile) setSelectedCustomer(updatedProfile);
+                }
+
+                showToast('1 atölye hakkı kalıcı olarak silindi', 'success');
+            } catch (e) {
+                showAlert('Hak silme başarısız: ' + (e as Error).message, 'error');
+            }
+        });
+    };
+
+    const handleUnfreezeTokens = async (definitionId: string) => {
+        if (!selectedCustomer) return;
+        showConfirm('Bu paketi aktif etmek istediğinize emin misiniz? Gelecek katılımlar otomatik planlanacaktır.', async () => {
+            try {
+                await customersAPI.unfreezeTokens(selectedCustomer.id, definitionId);
+                const updatedTokens = await customersAPI.getTokens(selectedCustomer.id);
+                setCustomerTokens(updatedTokens);
+                await loadCustomers(); // Refresh the main table list for active token counts
+                showToast('Paket aktif edildi', 'success');
+            } catch (e) {
+                showAlert('Aktifleştirme başarısız: ' + (e as Error).message, 'error');
+            }
+        });
+    };
+
+    const handleAddOneToken = async (e: any) => {
+        if (e && e.preventDefault) e.preventDefault();
+        if (!selectedCustomer) return;
+
+        showConfirm('Bu müşteriye 1 yeni atölye hakkı tanımlamak istediğinize emin misiniz?', async () => {
+            try {
+                await customersAPI.purchasePackage(selectedCustomer.id, 'generic', 0, 1);
+
+                const updatedTokens = await customersAPI.getTokens(selectedCustomer.id);
+                setCustomerTokens(updatedTokens);
+
+                // Refresh customer list in background to sync main table
+                const latestCustomers = await loadCustomers();
+
+                // Sync selectedCustomer profile so Atölye Hakkı updates instantly
+                if (latestCustomers) {
+                    const updatedProfile = latestCustomers.find((c: Customer) => c.id === selectedCustomer.id);
+                    if (updatedProfile) setSelectedCustomer(updatedProfile);
+                }
+
+                showToast('1 Atölye hakkı eklendi', 'success');
+            } catch (e) {
+                showAlert('Ekleme başarısız: ' + (e as Error).message, 'error');
+            }
+        });
+    };
+
+    const handleRegisterWithHak = async (workshop: any) => {
+        if (!selectedCustomer) return;
+
+        showConfirm(`${workshop.title} atölyesine hak bakiyenizle kayıt olmak istediğinize emin misiniz?`, async () => {
+            try {
+                // Determine Hak requirement
+                const isMonthly = (workshop.title || '').toLowerCase().includes('aylık') || (workshop.type || '').toLowerCase().includes('aylık');
+                const requiredHak = isMonthly ? 4 : 1;
+
+                if ((selectedCustomer.remainingTokens || 0) < requiredHak) {
+                    return showAlert(`Bakiye yetersiz. Bu atölye türü için en az ${requiredHak} hak bakiyesi gerekmektedir.`, 'error');
+                }
+
+                // Find enough active tokens across all groups
+                let activeTokensToDeduct: any[] = [];
+                for (const group of customerTokens) {
+                    const activeInGroup = (group.tokens || []).filter((t: any) => t.status === 'active');
+                    activeTokensToDeduct.push(...activeInGroup);
+                }
+
+                if (activeTokensToDeduct.length < requiredHak) {
+                    return showAlert('Yeterli sayıda aktif Hak bulunamadı. Lütfen sayfayı yenileyin.', 'error');
+                }
+
+                // We only need precisely requiredHak amount
+                activeTokensToDeduct = activeTokensToDeduct.slice(0, requiredHak);
+
+                // Deduct Tokens 
+                for (const token of activeTokensToDeduct) {
+                    await customersAPI.deleteToken(selectedCustomer.id, token.id);
+                }
+
+                // Register user to Workshop
+                await workshopsAPI.register(workshop.id, {
+                    customerId: selectedCustomer.id,
+                    userName: selectedCustomer.name,
+                    phone: selectedCustomer.phone,
+                    email: selectedCustomer.email,
+                    guestCount: 1,
+                    guestNames: [],
+                    overrideTokenCheck: true
+                });
+
+                // Soft refresh states
+                const [updatedTokens, latestWorkshops] = await Promise.all([
+                    customersAPI.getTokens(selectedCustomer.id),
+                    customersAPI.getWorkshops(selectedCustomer.id)
+                ]);
+
+                setCustomerTokens(updatedTokens);
+                setCustomerWorkshops(latestWorkshops);
+
+                const latestCustomers = await loadCustomers();
+                if (latestCustomers) {
+                    const updatedProfile = latestCustomers.find((c: Customer) => c.id === selectedCustomer.id);
+                    if (updatedProfile) setSelectedCustomer(updatedProfile);
+                }
+
+                showToast(`Kayıt tamamlandı, ${requiredHak} hak düşüldü.`, 'success');
+            } catch (e) {
+                showAlert('Kayıt başarısız: ' + (e as Error).message, 'error');
+            }
+        });
+    };
+
+    const handleConfirmDirectAssignment = async () => {
+        if (!selectedCustomer || !selectedWorkshopForAssignment) return;
+
+        const workshop = availableWorkshops.find(w => w.id === selectedWorkshopForAssignment);
+        if (!workshop) return;
+
+        showConfirm(`${workshop.title} atölyesine doğrudan atama yapmak istediğinize emin misiniz?`, async () => {
+            try {
+                // Determine Hak requirement
+                const isMonthly = (workshop.title || '').toLowerCase().includes('aylık') || (workshop.type || '').toLowerCase().includes('aylık');
+                const requiredHak = isMonthly ? 4 : 1;
+
+                if ((selectedCustomer.remainingTokens || 0) < requiredHak) {
+                    return showAlert(`Bakiye yetersiz. En az ${requiredHak} hak gerekiyor.`, 'error');
+                }
+
+                // Deduct Tokens 
+                let activeTokensToDeduct: any[] = [];
+                for (const group of customerTokens) {
+                    const activeInGroup = (group.tokens || []).filter((t: any) => t.status === 'active');
+                    activeTokensToDeduct.push(...activeInGroup);
+                }
+
+                if (activeTokensToDeduct.length < requiredHak) {
+                    return showAlert('Yeterli sayıda aktif Hak bulunamadı.', 'error');
+                }
+
+                activeTokensToDeduct = activeTokensToDeduct.slice(0, requiredHak);
+
+                for (const token of activeTokensToDeduct) {
+                    await customersAPI.deleteToken(selectedCustomer.id, token.id);
+                }
+
+                await workshopsAPI.register(workshop.id, {
+                    customerId: selectedCustomer.id,
+                    userName: selectedCustomer.name,
+                    phone: selectedCustomer.phone,
+                    email: selectedCustomer.email,
+                    guestCount: 1,
+                    guestNames: [],
+                    overrideTokenCheck: true
+                });
+
+                // Refresh
+                const [updatedTokens, latestWorkshops] = await Promise.all([
+                    customersAPI.getTokens(selectedCustomer.id),
+                    customersAPI.getWorkshops(selectedCustomer.id)
+                ]);
+
+                setCustomerTokens(updatedTokens);
+                setCustomerWorkshops(latestWorkshops);
+
+                const latestCustomers = await loadCustomers();
+                if (latestCustomers) {
+                    const updatedProfile = latestCustomers.find((c: Customer) => c.id === selectedCustomer.id);
+                    if (updatedProfile) setSelectedCustomer(updatedProfile);
+                }
+
+                setSelectedWorkshopForAssignment('');
+                setAssignmentSearchQuery('');
+                showToast('Atama tamamlandı.', 'success');
+            } catch (e) {
+                showAlert('Atama başarısız: ' + (e as Error).message, 'error');
+            }
+        });
+    };
+
     // Stats calculation
     const totalCustomers = customers.length;
     const avgSpend = customers.length > 0
@@ -297,7 +560,7 @@ export default function CustomersPage() {
         <div className="space-y-6">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <div>
-                    <h2 className="text-2xl font-bold text-gray-800">MÜŞTERİ ZEKASI (CRM)</h2>
+                    <h2 className="text-2xl font-bold text-gray-800">MÜŞTERİ YÖNETİM MERKEZİ</h2>
                     <p className="text-gray-500 text-sm">Otomatik kopya tespiti ve satın alma geçmişi ile müşteri veri tabanı</p>
                 </div>
                 <div className="flex gap-2">
@@ -340,6 +603,29 @@ export default function CustomersPage() {
 
             {/* Main Content */}
             <div className="bg-white rounded-xl border border-brand-secondary shadow-sm overflow-hidden">
+                {/* Active/Archived Toggle */}
+                <div className="p-4 pb-0 flex gap-2">
+                    {(['active', 'archived', 'all'] as const).map(f => (
+                        <button
+                            key={f}
+                            onClick={() => setArchiveFilter(f)}
+                            className={`
+                                px-4 py-1.5 rounded-full text-xs font-semibold transition-colors
+                                ${archiveFilter === f
+                                    ? f === 'archived' ? 'bg-orange-500 text-white' : 'bg-emerald-600 text-white'
+                                    : 'bg-gray-100 text-gray-500 hover:bg-gray-200'
+                                }
+                            `}
+                        >
+                            {f === 'active' ? '🟢 Aktif' : f === 'archived' ? '📦 Arşiv' : 'Tümü'}
+                        </button>
+                    ))}
+                    {archiveFilter === 'archived' && (
+                        <span className="text-xs text-orange-600 self-center ml-2 italic">
+                            Paketleri tamamlanmış müşteriler
+                        </span>
+                    )}
+                </div>
                 {/* Filters and Search */}
                 <div className="p-4 border-b border-brand-secondary flex flex-col md:flex-row justify-between gap-4 items-center">
                     <div className="flex gap-2 overflow-x-auto w-full md:w-auto pb-2 md:pb-0">
@@ -401,10 +687,10 @@ export default function CustomersPage() {
                                         {sortField === 'totalSpent' && (sortOrder === 'asc' ? <HiChevronUp /> : <HiChevronDown />)}
                                     </div>
                                 </th>
-                                <th className="px-6 py-4 cursor-pointer hover:bg-gray-100 transition-colors" onClick={() => handleSort('ordersCount')}>
+                                <th className="px-6 py-4 cursor-pointer hover:bg-gray-100 transition-colors" onClick={() => handleSort('remainingTokens')}>
                                     <div className="flex items-center gap-1">
-                                        SİPARİŞLER
-                                        {sortField === 'ordersCount' && (sortOrder === 'asc' ? <HiChevronUp /> : <HiChevronDown />)}
+                                        KALAN HAK
+                                        {sortField === 'remainingTokens' && (sortOrder === 'asc' ? <HiChevronUp /> : <HiChevronDown />)}
                                     </div>
                                 </th>
                                 <th className="px-6 py-4 text-right">İŞLEMLER</th>
@@ -448,10 +734,17 @@ export default function CustomersPage() {
                                     </td>
                                     <td className="px-6 py-4 font-medium text-gray-900">₺{customer.totalSpent}</td>
                                     <td className="px-6 py-4">
-                                        <span className="flex items-center gap-1 text-blue-600 font-medium">
-                                            <HiOutlineShoppingBag className="w-3.5 h-3.5" />
-                                            {customer.ordersCount}
-                                        </span>
+                                        <div className="flex flex-col gap-1">
+                                            <span className={`flex items-center gap-1 font-bold ${customer.remainingTokens && customer.remainingTokens > 0 ? 'text-emerald-600' : 'text-gray-400'}`}>
+                                                <HiOutlineSparkles className="w-3.5 h-3.5" />
+                                                {customer.remainingTokens || 0} Hak
+                                            </span>
+                                            {customer.hasAbsenteeism && (
+                                                <span className="text-[10px] bg-red-600 text-white px-1.5 py-0.5 rounded font-bold uppercase w-fit animate-pulse">
+                                                    Devamsızlık
+                                                </span>
+                                            )}
+                                        </div>
                                     </td>
                                     <td className="px-6 py-4 text-right">
                                         <div className="flex items-center justify-end gap-2">
@@ -636,9 +929,9 @@ export default function CustomersPage() {
                                     <div className="p-4 bg-blue-50 rounded-xl border border-blue-100">
                                         <div className="flex items-center gap-2 text-blue-600 font-bold mb-1">
                                             <HiOutlineSparkles className="w-5 h-5" />
-                                            <span>Toplam Sipariş</span>
+                                            <span>Atölye Hakkı</span>
                                         </div>
-                                        <div className="text-2xl font-bold text-gray-900">{selectedCustomer.ordersCount}</div>
+                                        <div className="text-2xl font-bold text-gray-900">{selectedCustomer.remainingTokens || 0}</div>
                                     </div>
                                 </div>
 
@@ -834,67 +1127,237 @@ export default function CustomersPage() {
 
                                 {/* Tab Content: WORKSHOPS */}
                                 {selectedTab === 'workshops' && (
-                                    <div className="space-y-4 animate-in fade-in slide-in-from-right-4 duration-300">
-                                        <div className="bg-gray-50 rounded-xl border border-gray-200 overflow-hidden">
-                                            <table className="w-full text-sm text-left">
-                                                <thead className="bg-gray-100 text-gray-500 font-semibold border-b border-gray-200">
-                                                    <tr>
-                                                        <th className="px-4 py-3">Tarih</th>
-                                                        <th className="px-4 py-3">Atölye</th>
-                                                        <th className="px-4 py-3">Ücret</th>
-                                                        <th className="px-4 py-3">Katılım Durumu</th>
-                                                        <th className="px-4 py-3 text-right">Misafir</th>
-                                                    </tr>
-                                                </thead>
-                                                <tbody className="divide-y divide-gray-200">
-                                                    {customerWorkshops.length > 0 ? (
-                                                        customerWorkshops.map(reg => (
-                                                            <tr key={reg.id} className="hover:bg-white transition-colors">
-                                                                <td className="px-4 py-3 text-gray-600">
-                                                                    {reg.workshop?.date ? new Date(reg.workshop.date).toLocaleDateString('tr-TR') : '-'}
-                                                                </td>
-                                                                <td className="px-4 py-3 font-medium text-gray-900">
-                                                                    {reg.workshop?.title || 'Bilinmeyen Atölye'}
-                                                                </td>
-                                                                <td className="px-4 py-3 text-gray-900">
-                                                                    {reg.workshop?.price ? `₺${reg.workshop.price}` : '-'}
-                                                                    <button
-                                                                        type="button"
-                                                                        onClick={() => handleTogglePayment(reg.workshopId, reg.id, reg.paid)}
-                                                                        className={`ml-2 text-xs font-bold px-2 py-0.5 rounded cursor-pointer transition-colors ${reg.paid
-                                                                            ? 'bg-green-100 text-green-700 hover:bg-green-200'
-                                                                            : 'bg-red-100 text-red-700 hover:bg-red-200'
-                                                                            }`}
-                                                                    >
-                                                                        {reg.paid ? 'Ödendi' : 'Ödenmedi'}
-                                                                    </button>
-                                                                </td>
-                                                                <td className="px-4 py-3">
-                                                                    <button
-                                                                        type="button"
-                                                                        onClick={() => handleToggleAttendance(reg.workshopId, reg.id, reg.attended)}
-                                                                        className={`px-2 py-0.5 rounded-full text-xs font-semibold cursor-pointer transition-colors ${reg.attended
-                                                                            ? 'bg-green-100 text-green-700 hover:bg-green-200'
-                                                                            : 'bg-gray-100 text-gray-500 hover:bg-gray-200'
-                                                                            }`}
-                                                                    >
-                                                                        {reg.attended ? 'Katıldı' : 'Katılmadı/Gelecek'}
-                                                                    </button>
-                                                                </td>
-                                                                <td className="px-4 py-3 text-right font-medium">
-                                                                    {reg.guestCount > 1 ? `+${reg.guestCount - 1} kişi` : 'Tek'}
-                                                                </td>
+                                    <div className="space-y-6 animate-in fade-in slide-in-from-right-4 duration-300">                                        {/* GENERIC HAK BUTTONS */}
+                                        <div className="flex justify-end items-center mb-4 gap-2">
+                                            <button
+                                                type="button"
+                                                onClick={handleAddOneToken}
+                                                className="px-3 py-1.5 bg-brand-primary text-white text-xs font-bold rounded-lg hover:bg-brand-primary/90 transition-colors"
+                                            >
+                                                + Hak Ekle
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={handleDeleteToken}
+                                                className="px-3 py-1.5 bg-red-100 text-red-700 text-xs font-bold rounded-lg hover:bg-red-200 transition-colors"
+                                            >
+                                                - Hak Eksilt
+                                            </button>
+                                        </div>
+
+                                        {/* DIRECT ASSIGNMENT SECTION */}
+                                        <div className="bg-brand-cream/10 rounded-xl border border-brand-primary/20 p-5 mb-6">
+                                            <div className="flex items-center justify-between mb-4">
+                                                <h5 className="font-bold text-gray-800 text-sm">Münferit Atölye Atama</h5>
+                                                <div className="text-[10px] font-black text-brand-primary uppercase tracking-widest bg-brand-primary/5 px-2 py-0.5 rounded">Bakiye ile Kayıt</div>
+                                            </div>
+                                            <div className="space-y-3">
+                                                <div className="relative">
+                                                    <input
+                                                        type="text"
+                                                        placeholder="Atölye Ara..."
+                                                        className="w-full pl-10 pr-4 py-2.5 text-sm border border-gray-200 rounded-xl focus:ring-2 focus:ring-brand-primary/20 focus:border-brand-primary focus:bg-white bg-gray-50/50 outline-none transition-all font-medium"
+                                                        value={assignmentSearchQuery}
+                                                        onChange={(e) => setAssignmentSearchQuery(e.target.value)}
+                                                    />
+                                                    <HiOutlineMagnifyingGlass className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400 w-4 h-4" />
+                                                </div>
+                                                <div className="flex flex-col md:flex-row gap-2">
+                                                    <select
+                                                        className="flex-1 px-4 py-2.5 text-sm border border-gray-200 rounded-xl focus:ring-2 focus:ring-brand-primary/20 focus:border-brand-primary focus:bg-white bg-white outline-none transition-all font-bold text-gray-700"
+                                                        value={selectedWorkshopForAssignment}
+                                                        onChange={(e) => setSelectedWorkshopForAssignment(e.target.value)}
+                                                    >
+                                                        <option value="">Atölye Seçin...</option>
+                                                        {availableWorkshops
+                                                            .filter(w => w.title.toLowerCase().includes(assignmentSearchQuery.toLowerCase()))
+                                                            .map(w => (
+                                                                <option key={w.id} value={w.id}>
+                                                                    {w.title} ({new Date(w.date).toLocaleDateString('tr-TR')})
+                                                                </option>
+                                                            ))
+                                                        }
+                                                    </select>
+                                                    <button
+                                                        type="button"
+                                                        disabled={!selectedWorkshopForAssignment}
+                                                        onClick={handleConfirmDirectAssignment}
+                                                        className={`px-8 py-2.5 rounded-xl text-sm font-black transition-all shadow-sm ${selectedWorkshopForAssignment
+                                                            ? 'bg-brand-primary text-white hover:bg-brand-primary/90 hover:shadow-brand-primary/20 active:scale-95'
+                                                            : 'bg-gray-100 text-gray-400 cursor-not-allowed border border-gray-100'
+                                                            }`}
+                                                    >
+                                                        Hemen Ata
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        <div className="mt-8 mb-6">
+                                            <div className="flex justify-between items-center mb-4 border-b border-gray-100 pb-4">
+                                                <div className="flex items-center gap-4">
+                                                    <h5 className="font-bold text-gray-800 flex items-center gap-2">
+                                                        <HiOutlineCalendar className="text-blue-500" />
+                                                        Geçmiş Katılımlar
+                                                    </h5>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setShowPastWorkshops(!showPastWorkshops)}
+                                                        className="p-1.5 hover:bg-gray-100 rounded-lg text-gray-400 hover:text-brand-primary transition-all"
+                                                        title={showPastWorkshops ? "Gizle" : "Göster"}
+                                                    >
+                                                        {showPastWorkshops ? <HiChevronUp className="w-5 h-5" /> : <HiChevronDown className="w-5 h-5" />}
+                                                    </button>
+                                                </div>
+                                            </div>
+
+                                            {showPastWorkshops && (
+                                                <div className="bg-gray-50 rounded-xl border border-gray-200 overflow-hidden animate-in fade-in slide-in-from-top-2 duration-300">
+                                                    <table className="w-full text-sm text-left">
+                                                        <thead className="bg-gray-100 text-gray-500 font-semibold border-b border-gray-200">
+                                                            <tr>
+                                                                <th className="px-4 py-3">Tarih</th>
+                                                                <th className="px-4 py-3">Atölye</th>
+                                                                <th className="px-4 py-3">Ücret</th>
+                                                                <th className="px-4 py-3">Katılım Durumu</th>
+                                                                <th className="px-4 py-3 text-right">Misafir</th>
                                                             </tr>
-                                                        ))
-                                                    ) : (
-                                                        <tr>
-                                                            <td colSpan={5} className="px-4 py-8 text-center text-gray-500 italic">
-                                                                Henüz atölye kaydı bulunmuyor.
-                                                            </td>
-                                                        </tr>
-                                                    )}
-                                                </tbody>
-                                            </table>
+                                                        </thead>
+                                                        <tbody className="divide-y divide-gray-200">
+                                                            {customerWorkshops.length > 0 ? (
+                                                                customerWorkshops.map(reg => (
+                                                                    <tr key={reg.id} className="hover:bg-white transition-colors">
+                                                                        <td className="px-4 py-3 text-gray-600">
+                                                                            {reg.workshop?.date ? new Date(reg.workshop.date).toLocaleDateString('tr-TR') : '-'}
+                                                                        </td>
+                                                                        <td className="px-4 py-3 font-medium text-gray-900">
+                                                                            {reg.workshop?.title || 'Bilinmeyen Atölye'}
+                                                                        </td>
+                                                                        <td className="px-4 py-3 text-gray-900">
+                                                                            {reg.workshop?.price ? `₺${reg.workshop.price}` : '-'}
+                                                                            <button
+                                                                                type="button"
+                                                                                onClick={() => handleTogglePayment(reg.workshopId, reg.id, reg.paid)}
+                                                                                className={`ml-2 text-xs font-bold px-2 py-0.5 rounded cursor-pointer transition-colors ${reg.paid
+                                                                                    ? 'bg-green-100 text-green-700 hover:bg-green-200'
+                                                                                    : 'bg-red-100 text-red-700 hover:bg-red-200'
+                                                                                    }`}
+                                                                            >
+                                                                                {reg.paid ? 'Ödendi' : 'Ödenmedi'}
+                                                                            </button>
+                                                                        </td>
+                                                                        <td className="px-4 py-3">
+                                                                            <button
+                                                                                type="button"
+                                                                                onClick={() => handleToggleAttendance(reg.workshopId, reg.id, reg.attended)}
+                                                                                className={`px-2 py-0.5 rounded-full text-xs font-semibold cursor-pointer transition-colors ${reg.attended
+                                                                                    ? 'bg-green-100 text-green-700 hover:bg-green-200'
+                                                                                    : 'bg-gray-100 text-gray-500 hover:bg-gray-200'
+                                                                                    }`}
+                                                                            >
+                                                                                {reg.attended ? 'Katıldı' : 'Katılmadı/Gelecek'}
+                                                                            </button>
+                                                                        </td>
+                                                                        <td className="px-4 py-3 text-right font-medium">
+                                                                            {reg.guestCount > 1 ? `+${reg.guestCount - 1} kişi` : 'Tek'}
+                                                                        </td>
+                                                                    </tr>
+                                                                ))
+                                                            ) : (
+                                                                <tr>
+                                                                    <td colSpan={5} className="px-4 py-8 text-center text-gray-500 italic">
+                                                                        Henüz atölye kaydı bulunmuyor.
+                                                                    </td>
+                                                                </tr>
+                                                            )}
+                                                        </tbody>
+                                                    </table>
+                                                </div>
+                                            )}
+                                        </div>
+
+                                        {/* AVAILABLE WORKSHOPS SECTION */}
+                                        <div className="bg-white rounded-xl border border-brand-secondary/30 shadow-sm p-4">
+                                            <div className="flex justify-between items-center mb-4 border-b border-gray-100 pb-4">
+                                                <div className="flex items-center gap-4">
+                                                    <h5 className="font-bold text-gray-800 flex items-center gap-2">
+                                                        <HiOutlineSparkles className="text-brand-primary" />
+                                                        Kayıt Olunabilir Atölyeler
+                                                    </h5>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setShowAvailableWorkshops(!showAvailableWorkshops)}
+                                                        className="p-1.5 hover:bg-gray-100 rounded-lg text-gray-400 hover:text-brand-primary transition-all"
+                                                        title={showAvailableWorkshops ? "Gizle" : "Göster"}
+                                                    >
+                                                        {showAvailableWorkshops ? <HiChevronUp className="w-5 h-5" /> : <HiChevronDown className="w-5 h-5" />}
+                                                    </button>
+                                                </div>
+                                                <div className="text-xs text-brand-primary font-medium bg-brand-primary/10 px-2 py-1 rounded">
+                                                    Hak bakiyenizle kayıt olabilirsiniz
+                                                </div>
+                                            </div>
+
+                                            {showAvailableWorkshops && (
+                                                <div className="bg-gray-50 rounded-xl border border-gray-200 overflow-hidden animate-in fade-in slide-in-from-top-2 duration-300">
+                                                    <table className="w-full text-sm text-left">
+                                                        <thead className="bg-gray-100 text-gray-500 font-semibold border-b border-gray-200">
+                                                            <tr>
+                                                                <th className="px-4 py-3">Tarih</th>
+                                                                <th className="px-4 py-3">Atölye</th>
+                                                                <th className="px-4 py-3">Gereken Hak</th>
+                                                                <th className="px-4 py-3 text-right">İşlem</th>
+                                                            </tr>
+                                                        </thead>
+                                                        <tbody className="divide-y divide-gray-200">
+                                                            {availableWorkshops.length > 0 ? (
+                                                                availableWorkshops.map(w => {
+                                                                    const isMonthly = (w.title || '').toLowerCase().includes('aylık') || (w.type || '').toLowerCase().includes('aylık');
+                                                                    const requiredHak = isMonthly ? 4 : 1;
+                                                                    const canRegister = (selectedCustomer.remainingTokens || 0) >= requiredHak;
+
+                                                                    return (
+                                                                        <tr key={`avail-${w.id}`} className="hover:bg-white transition-colors">
+                                                                            <td className="px-4 py-3 text-gray-600 font-medium">
+                                                                                {new Date(w.date).toLocaleDateString('tr-TR')} <br />
+                                                                                <span className="text-xs font-normal text-gray-400">{w.time}</span>
+                                                                            </td>
+                                                                            <td className="px-4 py-3">
+                                                                                <div className="font-bold text-gray-900">{w.title}</div>
+                                                                                <div className="text-xs text-gray-500">{w.type}</div>
+                                                                            </td>
+                                                                            <td className="px-4 py-3">
+                                                                                <span className={`px-2 py-1 rounded text-xs font-bold ${isMonthly ? 'bg-purple-100 text-purple-700' : 'bg-blue-100 text-blue-700'}`}>
+                                                                                    {requiredHak} Hak
+                                                                                </span>
+                                                                            </td>
+                                                                            <td className="px-4 py-3 text-right">
+                                                                                <button
+                                                                                    type="button"
+                                                                                    onClick={() => handleRegisterWithHak(w)}
+                                                                                    disabled={!canRegister}
+                                                                                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${canRegister
+                                                                                        ? 'bg-brand-primary text-white hover:bg-brand-primary/90 shadow-sm'
+                                                                                        : 'bg-gray-200 text-gray-400 cursor-not-allowed'
+                                                                                        }`}
+                                                                                >
+                                                                                    {canRegister ? 'Kayıt Ol' : 'Bakiye Yetersiz'}
+                                                                                </button>
+                                                                            </td>
+                                                                        </tr>
+                                                                    );
+                                                                })
+                                                            ) : (
+                                                                <tr>
+                                                                    <td colSpan={4} className="px-4 py-8 text-center text-gray-500 italic">
+                                                                        Şu an için yaklaşan aktif atölye bulunmuyor.
+                                                                    </td>
+                                                                </tr>
+                                                            )}
+                                                        </tbody>
+                                                    </table>
+                                                </div>
+                                            )}
                                         </div>
                                     </div>
                                 )}
@@ -918,8 +1381,9 @@ export default function CustomersPage() {
                             </button>
                         </div>
                     </div>
-                </div>
-            )}
-        </div>
+                </div >
+            )
+            }
+        </div >
     );
 }

@@ -27,10 +27,16 @@ import {
     ordersAPI,
     requestsAPI,
     analyticsAPI,
+    workshopsAPI,
+    workshopDefinitionsAPI,
+    categoriesAPI,
     type Table as APITable,
     type Product,
     type Order,
-    type Request as OrderRequest
+    type Request as OrderRequest,
+    type Workshop,
+    type WorkshopDefinition,
+    type Category
 } from '../../services/api';
 import { useToast } from '../../context/ToastContext';
 import { useConfirm } from '../../context/ConfirmContext';
@@ -78,17 +84,25 @@ export default function POSPage() {
     const [prioritizedProducts, setPrioritizedProducts] = useState<Product[]>([]);
     const [alphabeticalProducts, setAlphabeticalProducts] = useState<Product[]>([]);
     const [products, setProducts] = useState<Product[]>([]);
+    const [categories, setCategories] = useState<Category[]>([]);
     const [searchTerm, setSearchTerm] = useState("");
-    const [posCategory, setPosCategory] = useState("Tümü");
+    const [posCategory, setPosCategory] = useState("Sık Kullanılanlar");
+    const [posMainTab, setPosMainTab] = useState<'Menu' | 'Atölyeler' | 'Ürünler'>('Menu');
+    const [workshops, setWorkshops] = useState<Workshop[]>([]);
+    const [workshopDefinitions, setWorkshopDefinitions] = useState<any[]>([]);
     const [selectedTableId, setSelectedTableId] = useState<number | null>(null);
     const [showProductSelector, setShowProductSelector] = useState(false);
     const [loading, setLoading] = useState(true);
 
 
     const [showPaymentMethodModal, setShowPaymentMethodModal] = useState(false);
+    const [showCheckoutConfirmModal, setShowCheckoutConfirmModal] = useState(false);
     const [pendingPaymentContext, setPendingPaymentContext] = useState<{
         type: 'selected' | 'all';
         tableId: number;
+        totalAmount?: number;
+        paymentData?: any[];
+        willCloseTable?: boolean;
     } | null>(null);
 
     const [selectedItemIds, setSelectedItemIds] = useState<Set<string>>(new Set()); // For checkbox selection
@@ -158,6 +172,7 @@ export default function POSPage() {
         let productsData: Product[] = [];
         let ordersData: Order[] = [];
         let requestsData: OrderRequest[] = [];
+        let categoriesData: Category[] = [];
 
         try {
             // calculated successfully
@@ -166,13 +181,19 @@ export default function POSPage() {
                 tablesAPI.getAll().catch(e => { addLog(`TableErr: ${e.message}`); return [] as APITable[]; }),
                 productsAPI.getAll().catch(e => { addLog(`ProdErr: ${e.message}`); return [] as Product[]; }),
                 ordersAPI.getAll().catch(e => { addLog(`OrderErr: ${e.message}`); return [] as Order[]; }),
-                requestsAPI.getAll().catch(e => { addLog(`ReqErr: ${e.message}`); return [] as OrderRequest[]; })
+                requestsAPI.getAll().catch(e => { addLog(`ReqErr: ${e.message}`); return [] as OrderRequest[]; }),
+                workshopsAPI.getAll().catch(e => { addLog(`WorkshopsErr: ${e.message}`); return [] as Workshop[]; }),
+                workshopDefinitionsAPI.getAll().catch(e => { addLog(`DefsErr: ${e.message}`); return [] as any[]; }),
+                categoriesAPI.getAll().catch(e => { addLog(`CatErr: ${e.message}`); return [] as Category[]; })
             ]);
 
             tablesData = results[0];
             productsData = results[1];
             ordersData = results[2];
             requestsData = results[3];
+            setWorkshops(results[4]);
+            setWorkshopDefinitions(results[5]);
+            categoriesData = results[6];
 
             addLog(`Fetched: T=${tablesData.length}, P=${productsData.length}, O=${ordersData.length}`);
 
@@ -403,42 +424,6 @@ export default function POSPage() {
         setTableToClose(id);
         setShowCloseTableModal(true);
         return;
-
-        try {
-            // If there's an active order, complete it
-            if (table.activeOrderId) {
-                await ordersAPI.update(table.activeOrderId, {
-                    status: 'tamamlandı',
-                    deliveryStatus: 'completed'
-                });
-            } else if (table.items.length > 0) {
-                // Create order then complete it (orphan items case)
-                await ordersAPI.create({
-                    tableNumber: id,
-                    items: JSON.stringify(table.items),
-                    total: calculateTotal(table.items),
-                    status: 'tamamlandı',
-                    deliveryStatus: 'completed',
-                });
-            }
-
-            await tablesAPI.deactivate(id);
-
-            // Clear any pending requests? Or reject them?
-            if (table.pendingRequests && table.pendingRequests.length > 0) {
-                // Ideally reject all pending requests
-                await Promise.all(table.pendingRequests.map(r => requestsAPI.decline(r.id)));
-            }
-
-            setTables(prev => prev.map(t =>
-                t.id === id ? { ...t, status: 'empty', items: [], paidItems: [], paidTotal: 0, startTime: undefined, alert: undefined, activeOrderId: undefined, pendingRequests: [] } : t
-            ));
-            setSelectedTableId(null);
-            setSelectedItemIds(new Set()); // Clear selections
-            setPaymentQuantities({});
-        } catch (error) {
-            showToast('Masa kapatılamadı: ' + (error as Error).message, 'error');
-        }
     };
 
     // Toggle item checkbox selection
@@ -509,14 +494,20 @@ export default function POSPage() {
             return;
         }
 
-        setPendingPaymentContext({ type: 'selected', tableId: selectedTable.id });
-        setShowPaymentMethodModal(true);
+        const totalAmount = paymentData.reduce((acc, pd) => {
+            const item = selectedTable.items.find(i => i.id === pd.id && i.uniqueId === pd.uniqueId);
+            return acc + (item ? item.price * pd.quantity : 0);
+        }, 0);
+
+        setPendingPaymentContext({ type: 'selected', tableId: selectedTable.id, totalAmount, paymentData });
+        setShowCheckoutConfirmModal(true);
     };
 
     const initiatePayAllItems = () => {
         if (!selectedTable) return;
-        setPendingPaymentContext({ type: 'all', tableId: selectedTable.id });
-        setShowPaymentMethodModal(true);
+        const totalAmount = calculateTotal(selectedTable.items);
+        setPendingPaymentContext({ type: 'all', tableId: selectedTable.id, totalAmount });
+        setShowCheckoutConfirmModal(true);
     };
 
     const initiateDiscountForSelectedItems = () => {
@@ -544,6 +535,12 @@ export default function POSPage() {
         const table = tables.find(t => t.id === selectedTable.id);
         if (!table) return;
 
+        const selectedItemsList = table.items.filter(item => item.uniqueId && selectedItemIds.has(item.uniqueId));
+        const totalSelectedPrice = selectedItemsList.reduce((sum, item) => {
+            const originalPrice = item.originalPrice !== undefined ? item.originalPrice : item.price;
+            return sum + (originalPrice * item.quantity);
+        }, 0);
+
         const newItems = table.items.map(item => {
             if (item.uniqueId && selectedItemIds.has(item.uniqueId)) {
                 // Use originalPrice if it exists, otherwise use current price as original
@@ -557,7 +554,13 @@ export default function POSPage() {
                     const discountMultiplier = (100 - discountValue) / 100;
                     newPrice = Math.round(originalPrice * discountMultiplier * 100) / 100;
                 } else {
-                    newPrice = Math.round(Math.max(0, originalPrice - discountValue) * 100) / 100;
+                    if (totalSelectedPrice === 0) {
+                        newPrice = originalPrice;
+                    } else {
+                        const proportionRatio = originalPrice / totalSelectedPrice;
+                        const itemDiscount = discountValue * proportionRatio;
+                        newPrice = Math.round(Math.max(0, originalPrice - itemDiscount) * 100) / 100;
+                    }
                 }
 
                 return {
@@ -609,6 +612,37 @@ export default function POSPage() {
         showToast('İndirim kaldırıldı', 'success');
     };
 
+    const handleCloseTableAction = async (id: number) => {
+        const table = tables.find(t => t.id === id);
+        try {
+            if (table?.activeOrderId) {
+                await ordersAPI.update(table.activeOrderId, {
+                    status: 'tamamlandı',
+                    deliveryStatus: 'completed'
+                });
+            } else if (table && table.items.length > 0 && !table.activeOrderId) {
+                await ordersAPI.create({
+                    tableNumber: id,
+                    items: JSON.stringify(table.items),
+                    total: calculateTotal(table.items),
+                    status: 'tamamlandı',
+                    deliveryStatus: 'completed',
+                });
+            }
+            await tablesAPI.deactivate(id);
+            if (table?.pendingRequests) {
+                await Promise.all(table.pendingRequests.map(r => requestsAPI.decline(r.id)));
+            }
+            setTables(prev => prev.map(t =>
+                t.id === id ? { ...t, status: 'empty', items: [], paidItems: [], paidTotal: 0, startTime: undefined, alert: undefined, activeOrderId: undefined, pendingRequests: [] } : t
+            ));
+            setSelectedTableId(null);
+            showToast('Masa kapatıldı', 'success');
+        } catch (e) {
+            showToast('Masa kapatılamadı', 'error');
+        }
+    };
+
     const processPayment = async (method: 'Nakit' | 'Banka Kartı') => {
         const table = tables.find(t => t.id === pendingPaymentContext?.tableId);
         if (!table || !pendingPaymentContext) return;
@@ -642,8 +676,13 @@ export default function POSPage() {
                 setPaymentQuantities({});
                 setSelectedItemIds(new Set());
                 setManualPaymentQty('');
-                showToast('Ödeme alındı', 'success');
-                await loadData();
+
+                if (pendingPaymentContext.willCloseTable) {
+                    await handleCloseTableAction(table.id);
+                } else {
+                    showToast('Ödeme alındı', 'success');
+                    await loadData();
+                }
             } catch (error) {
                 setPayingSelected(false);
                 showToast('Ödeme başarısız: ' + (error as Error).message, 'error');
@@ -655,15 +694,20 @@ export default function POSPage() {
                 if (table.activeOrderId) {
                     await ordersAPI.payAll(table.activeOrderId, method);
                 }
-                setTableToClose(table.id);
-                setCloseTableModalMode('payment_success');
-                setShowCloseTableModal(true);
-                showToast('Ödeme alındı', 'success');
+
+                if (pendingPaymentContext.willCloseTable) {
+                    await handleCloseTableAction(table.id);
+                } else {
+                    showToast('Ödeme alındı', 'success');
+                }
+
                 await loadData();
             } catch (error) {
                 showToast('Toplu ödeme işlemi başarısız: ' + (error as Error).message, 'error');
             } finally {
                 setPayingAll(false);
+                setSelectedItemIds(new Set());
+                setPaymentQuantities({});
             }
         }
         setPendingPaymentContext(null);
@@ -1708,174 +1752,231 @@ export default function POSPage() {
                             {/* Product Selector Overlay */}
                             {showProductSelector && (
                                 <div className="absolute inset-x-0 bottom-0 top-20 bg-white rounded-t-2xl shadow-2xl z-20 flex flex-col animate-in slide-in-from-bottom duration-300">
-                                    <div className="p-4 border-b border-gray-100 flex items-center justify-between bg-gray-50/50">
-                                        <div className="flex items-center gap-4 flex-1">
-                                            <h3 className="font-bold text-lg whitespace-nowrap">Ürün Seç</h3>
-
-                                            {/* Category Select */}
-                                            <div className="relative shrink-0 hidden sm:block">
-                                                <select
-                                                    value={posCategory}
-                                                    onChange={(e) => {
-                                                        const category = e.target.value;
-                                                        setPosCategory(category);
-
-                                                        if (category !== 'Tümü') {
-                                                            setPosCategory('Tümü');
-                                                            setTimeout(() => {
-                                                                const element = document.getElementById(`pos-category-${category}`);
-                                                                if (element) {
-                                                                    // Get the scroll container which is the parent with overflow-y-auto
-                                                                    const container = element.parentElement?.parentElement;
-                                                                    if (container) {
-                                                                        const containerPos = container.getBoundingClientRect().top;
-                                                                        const elementPos = element.getBoundingClientRect().top;
-                                                                        container.scrollBy({
-                                                                            top: elementPos - containerPos - 16,
-                                                                            behavior: "smooth"
-                                                                        });
-                                                                    }
-                                                                }
-                                                            }, 100);
-                                                        } else {
-                                                            const container = document.getElementById('pos-products-container');
-                                                            if (container) container.scrollTo({ top: 0, behavior: "smooth" });
-                                                        }
-                                                    }}
-                                                    className="appearance-none bg-white text-gray-700 py-1.5 pl-3 pr-8 rounded-lg border border-gray-200 focus:outline-none focus:ring-2 focus:ring-brand-primary text-sm font-medium cursor-pointer shadow-sm"
-                                                >
-                                                    {['Tümü', ...Array.from(new Set(products.map(p => p.category)))].map(category => (
-                                                        <option key={category} value={category}>{category}</option>
-                                                    ))}
-                                                </select>
-                                                <div className="absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none text-gray-400">
-                                                    <HiChevronDown className="w-4 h-4" />
-                                                </div>
-                                            </div>
-
-                                            <div className="relative flex-1 max-w-xs">
-                                                <HiOutlineMagnifyingGlass className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-                                                <input
-                                                    type="text"
-                                                    placeholder="Ürün ara..."
-                                                    value={searchTerm}
-                                                    onChange={(e) => setSearchTerm(e.target.value)}
-                                                    className="w-full pl-9 pr-4 py-1.5 bg-white border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-brand-primary outline-none"
-                                                />
-                                            </div>
+                                    <div className="p-4 border-b border-gray-100 flex flex-col gap-4 bg-gray-50/50">
+                                        <div className="flex items-center justify-between">
+                                            <h3 className="font-bold text-lg whitespace-nowrap">Ürün Ekle</h3>
+                                            <button onClick={() => { setShowProductSelector(false); setSearchTerm(""); setPosCategory("Sık Kullanılanlar"); }} className="p-2 bg-gray-100 rounded-full hover:bg-gray-200 transition-colors">
+                                                <HiXMark className="w-5 h-5" />
+                                            </button>
                                         </div>
-                                        <button onClick={() => { setShowProductSelector(false); setSearchTerm(""); setPosCategory("Tümü"); }} className="p-2 bg-gray-100 rounded-full hover:bg-gray-200 transition-colors ml-2">
-                                            <HiXMark className="w-5 h-5" />
-                                        </button>
-                                    </div>
 
-                                    {/* Mobile category select */}
-                                    <div className="sm:hidden px-4 pt-4 pb-0 bg-white">
-                                        <div className="flex gap-2 overflow-x-auto pb-2 scrollbar-none">
-                                            {['Tümü', ...Array.from(new Set(products.map(p => p.category)))].map(category => (
-                                                <button
-                                                    key={category}
-                                                    onClick={() => {
-                                                        if (category !== 'Tümü') {
-                                                            setPosCategory('Tümü');
-                                                            setTimeout(() => {
-                                                                const element = document.getElementById(`pos-category-${category}`);
-                                                                if (element) {
-                                                                    const container = element.parentElement?.parentElement;
-                                                                    if (container) {
-                                                                        const containerPos = container.getBoundingClientRect().top;
-                                                                        const elementPos = element.getBoundingClientRect().top;
-                                                                        container.scrollBy({
-                                                                            top: elementPos - containerPos - 16,
-                                                                            behavior: "smooth"
-                                                                        });
-                                                                    }
-                                                                }
-                                                            }, 100);
-                                                        } else {
-                                                            const container = document.getElementById('pos-products-container');
-                                                            if (container) container.scrollTo({ top: 0, behavior: "smooth" });
-                                                        }
-                                                    }}
-                                                    className={`px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition-colors border ${posCategory === category || (posCategory === 'Tümü' && category === 'Tümü')
-                                                        ? 'bg-brand-primary text-white border-brand-primary'
-                                                        : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'
-                                                        }`}
-                                                >
-                                                    {category}
-                                                </button>
-                                            ))}
+                                        <div className="flex flex-col gap-4">
+                                            {/* MAIN TABS */}
+                                            <div className="flex gap-2 p-1 bg-gray-200/50 rounded-xl">
+                                                <button onClick={() => { setPosMainTab('Menu'); setPosCategory('Sık Kullanılanlar'); }} className={`flex-1 py-2.5 text-sm font-bold rounded-lg transition-all ${posMainTab === 'Menu' ? 'bg-white shadow-sm text-gray-900' : 'text-gray-500 hover:text-gray-700'}`}>Menü</button>
+                                                <button onClick={() => { setPosMainTab('Atölyeler'); setPosCategory('Tümü'); }} className={`flex-1 py-2.5 text-sm font-bold rounded-lg transition-all ${posMainTab === 'Atölyeler' ? 'bg-white shadow-sm text-gray-900' : 'text-gray-500 hover:text-gray-700'}`}>Atölyeler</button>
+                                                <button onClick={() => { setPosMainTab('Ürünler'); setPosCategory('Tümü'); }} className={`flex-1 py-2.5 text-sm font-bold rounded-lg transition-all ${posMainTab === 'Ürünler' ? 'bg-white shadow-sm text-gray-900' : 'text-gray-500 hover:text-gray-700'}`}>Ürünler</button>
+                                            </div>
+
+                                            {(posMainTab === 'Menu' || posMainTab === 'Ürünler') && (
+                                                <>
+                                                    {/* Search box on top (full width) */}
+                                                    <div className="relative w-full">
+                                                        <HiOutlineMagnifyingGlass className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                                                        <input
+                                                            type="text"
+                                                            placeholder="Ürün ara..."
+                                                            value={searchTerm}
+                                                            onChange={(e) => setSearchTerm(e.target.value)}
+                                                            className="w-full pl-9 pr-4 py-2.5 bg-white border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-brand-primary outline-none shadow-sm"
+                                                        />
+                                                    </div>
+
+                                                    <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-none">
+                                                        {(() => {
+                                                            const menuCategories = categories.filter(c => c.type === 'menu').map(c => c.name.toLowerCase());
+                                                            const activeProducts = products.filter(p => posMainTab === 'Ürünler' ? !menuCategories.includes(p.category.toLowerCase()) : menuCategories.includes(p.category.toLowerCase()));
+                                                            const activeCategories = categories.filter(c => posMainTab === 'Ürünler' ? c.type !== 'menu' : c.type === 'menu').map(c => c.name);
+
+                                                            const tabs = posMainTab === 'Menu' ? ['Sık Kullanılanlar', 'Tümü', ...activeCategories] : ['Tümü', ...activeCategories];
+
+                                                            return tabs.map(category => (
+                                                                <button
+                                                                    key={category}
+                                                                    onClick={() => {
+                                                                        setPosCategory(category);
+                                                                        if (category === 'Sık Kullanılanlar') {
+                                                                            document.getElementById('pos-products-container')?.scrollTo({ top: 0, behavior: 'smooth' });
+                                                                        } else {
+                                                                            const el = document.getElementById(`pos-category-${category}`);
+                                                                            if (el) {
+                                                                                el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                                                                            }
+                                                                        }
+                                                                    }}
+                                                                    className={`px-4 py-2 rounded-xl text-sm font-bold whitespace-nowrap transition-all border-2 ${posCategory === category
+                                                                        ? 'bg-brand-primary text-white border-brand-primary shadow-md shadow-brand-primary/20 scale-105'
+                                                                        : 'bg-white text-gray-600 border-gray-100 hover:border-gray-200'
+                                                                        }`}
+                                                                >
+                                                                    {category.toUpperCase()}
+                                                                </button>
+                                                            ));
+                                                        })()}
+                                                    </div>
+                                                </>
+                                            )}
                                         </div>
                                     </div>
 
                                     <div id="pos-products-container" className="flex-1 overflow-y-auto p-4 space-y-8 pb-10">
-                                        {/* Prioritized Section */}
-                                        {prioritizedProducts.length > 0 && posCategory === 'Tümü' && !searchTerm && (
-                                            <div>
-                                                <h4 className="border-l-4 border-brand-primary pl-2 text-sm font-bold text-gray-800 uppercase tracking-wide mb-3 flex items-center gap-1.5 opacity-90">
-                                                    Sık Kullanılanlar / Popüler
-                                                </h4>
-                                                <div className="grid grid-cols-2 min-[400px]:grid-cols-3 gap-3">
-                                                    {prioritizedProducts.map(product => (
-                                                        <button
-                                                            key={`pri-${product.id}`}
-                                                            onClick={() => {
-                                                                addItemToTable(product);
-                                                                setShowProductSelector(false);
-                                                            }}
-                                                            className="p-3 bg-brand-primary/5 border border-brand-primary/20 rounded-xl hover:border-brand-primary hover:bg-brand-primary/10 text-left transition-all group flex flex-col justify-between"
-                                                        >
-                                                            <div className="font-bold text-gray-900 group-hover:text-brand-primary transition-colors text-sm">{product.name}</div>
-                                                            <div className="text-brand-primary font-black mt-2 text-sm">₺{product.price}</div>
-                                                        </button>
-                                                    ))}
+                                        {(posMainTab === 'Menu' || posMainTab === 'Ürünler') && (
+                                            <>
+                                                {/* Prioritized Section */}
+                                                {posMainTab === 'Menu' && prioritizedProducts.length > 0 && !searchTerm && (
+                                                    <div id="pos-category-Sık Kullanılanlar" className="scroll-mt-4 pb-6">
+                                                        <h4 className="border-l-4 border-brand-primary pl-2 text-sm font-bold text-gray-800 uppercase tracking-wide mb-3 flex items-center gap-1.5 opacity-90">
+                                                            Sık Kullanılanlar / Popüler
+                                                        </h4>
+                                                        <div className="grid grid-cols-2 min-[400px]:grid-cols-3 gap-3">
+                                                            {prioritizedProducts.map(product => (
+                                                                <button
+                                                                    key={`pri-${product.id}`}
+                                                                    onClick={() => {
+                                                                        addItemToTable(product);
+                                                                        setShowProductSelector(false);
+                                                                    }}
+                                                                    className="p-3 bg-brand-primary/5 border border-brand-primary/20 rounded-xl hover:border-brand-primary hover:bg-brand-primary/10 text-left transition-all group flex flex-col justify-between"
+                                                                >
+                                                                    <div className="font-bold text-gray-900 group-hover:text-brand-primary transition-colors text-sm">{product.name}</div>
+                                                                    <div className="text-brand-primary font-black mt-2 text-sm">₺{product.price}</div>
+                                                                </button>
+                                                            ))}
+                                                        </div>
+                                                    </div>
+                                                )}
+
+                                                {/* Categories Section */}
+                                                <div className="space-y-8">
+                                                    {(() => {
+                                                        const menuCategories = categories.filter(c => c.type === 'menu').map(c => c.name.toLowerCase());
+                                                        const activeProducts = products.filter(p => posMainTab === 'Ürünler' ? !menuCategories.includes(p.category.toLowerCase()) : menuCategories.includes(p.category.toLowerCase()));
+                                                        const searchFiltered = activeProducts.filter(p => p.name.toLowerCase().includes(searchTerm.toLowerCase()));
+
+                                                        const filteredProducts = searchFiltered;
+                                                        const uniqueCategories = searchTerm
+                                                            ? Array.from(new Set(filteredProducts.map(p => p.category)))
+                                                            : categories.filter(c => posMainTab === 'Ürünler' ? c.type !== 'menu' : c.type === 'menu').map(c => c.name);
+
+                                                        if (searchTerm && filteredProducts.length === 0) {
+                                                            return (
+                                                                <div className="text-center py-12">
+                                                                    <div className="w-16 h-16 bg-gray-50 rounded-full flex items-center justify-center mx-auto mb-4">
+                                                                        <HiOutlineMagnifyingGlass className="w-8 h-8 text-gray-300" />
+                                                                    </div>
+                                                                    <p className="text-gray-400 font-medium">Aramaya uygun ürün bulunamadı.</p>
+                                                                </div>
+                                                            );
+                                                        }
+
+                                                        return uniqueCategories.map(category => {
+                                                            const categoryProducts = filteredProducts.filter(p => p.category.toLowerCase() === category.toLowerCase());
+
+                                                            return (
+                                                                <div key={category} id={`pos-category-${category}`} className="scroll-mt-4 text-left border-b border-gray-50 pb-6 last:border-0 pt-2">
+                                                                    <h4 className="border-l-4 border-brand-primary pl-3 text-xs font-black text-gray-400 uppercase tracking-widest mb-4 mt-2">
+                                                                        {category}
+                                                                    </h4>
+                                                                    {categoryProducts.length > 0 ? (
+                                                                        <div className="grid grid-cols-2 min-[400px]:grid-cols-3 gap-3">
+                                                                            {categoryProducts.map(product => (
+                                                                                <button
+                                                                                    key={product.id}
+                                                                                    onClick={() => {
+                                                                                        addItemToTable(product);
+                                                                                        setShowProductSelector(false);
+                                                                                    }}
+                                                                                    className="p-3 bg-white border border-gray-200 rounded-xl hover:border-brand-primary hover:shadow-md text-left transition-all group flex flex-col justify-between"
+                                                                                >
+                                                                                    <div className="font-bold text-gray-700 group-hover:text-brand-primary transition-colors text-sm">{product.name}</div>
+                                                                                    <div className="text-brand-primary font-black mt-2 text-sm">₺{product.price}</div>
+                                                                                </button>
+                                                                            ))}
+                                                                        </div>
+                                                                    ) : (
+                                                                        <p className="text-xs text-gray-400 italic">Bu kategoride henüz ürün yok.</p>
+                                                                    )}
+                                                                </div>
+                                                            );
+                                                        });
+                                                    })()}
                                                 </div>
-                                            </div>
+                                            </>
                                         )}
 
-                                        {/* Categories Section */}
-                                        <div className="space-y-8">
-                                            {(() => {
-                                                const searchFiltered = products.filter(p => p.name.toLowerCase().includes(searchTerm.toLowerCase()));
-                                                const uniqueCategories = Array.from(new Set(searchFiltered.map(p => p.category)));
-
-                                                if (searchFiltered.length === 0) {
-                                                    return (
-                                                        <div className="text-center py-8 text-gray-400">
-                                                            Aranan ürün bulunamadı.
+                                        {posMainTab === 'Atölyeler' && (
+                                            <div className="space-y-8">
+                                                {/* Workshop Packages */}
+                                                {workshopDefinitions.length > 0 && (
+                                                    <div className="pb-6 border-b border-gray-50">
+                                                        <h4 className="border-l-4 border-brand-primary pl-2 text-sm font-bold text-gray-800 uppercase tracking-wide mb-4 opacity-90">
+                                                            Aylık Atölye Paketleri
+                                                        </h4>
+                                                        <div className="grid grid-cols-2 min-[400px]:grid-cols-3 gap-3">
+                                                            {workshopDefinitions.map(def => (
+                                                                <button
+                                                                    key={`def-${def.id}`}
+                                                                    onClick={() => {
+                                                                        addItemToTable({
+                                                                            id: def.id,
+                                                                            name: def.name,
+                                                                            price: def.price,
+                                                                            category: 'Atölye Paketi',
+                                                                            image: def.image || ''
+                                                                        });
+                                                                        setShowProductSelector(false);
+                                                                    }}
+                                                                    className="p-3 bg-indigo-50 border border-indigo-100 rounded-xl hover:border-indigo-300 hover:shadow-md text-left transition-all group flex flex-col justify-between"
+                                                                >
+                                                                    <div className="font-bold text-indigo-900 group-hover:text-indigo-700 transition-colors text-sm">{def.name}</div>
+                                                                    <div className="text-indigo-600 font-black mt-2 text-sm">₺{def.price}</div>
+                                                                </button>
+                                                            ))}
                                                         </div>
-                                                    );
-                                                }
+                                                    </div>
+                                                )}
 
-                                                return uniqueCategories.map(category => {
-                                                    const categoryProducts = searchFiltered.filter(p => p.category === category);
-                                                    if (categoryProducts.length === 0) return null;
-
-                                                    return (
-                                                        <div key={category} id={`pos-category-${category}`} className="scroll-mt-4 text-left">
-                                                            <h4 className="border-l-4 border-brand-primary pl-2 text-sm font-bold text-gray-800 uppercase tracking-wide mb-3 mt-4">
-                                                                {category}
-                                                            </h4>
-                                                            <div className="grid grid-cols-2 min-[400px]:grid-cols-3 gap-3">
-                                                                {categoryProducts.map(product => (
+                                                {/* Single Sessions */}
+                                                {workshops.filter(w => w.status === 'active' || w.status === 'published' || w.status === 'available' || !w.status).length > 0 && (
+                                                    <div className="pb-6">
+                                                        <h4 className="border-l-4 border-brand-primary pl-2 text-sm font-bold text-gray-800 uppercase tracking-wide mb-4 opacity-90">
+                                                            Yaklaşan Tekil Atölyeler
+                                                        </h4>
+                                                        <div className="grid grid-cols-2 min-[400px]:grid-cols-3 gap-3">
+                                                            {workshops.filter(w => w.status === 'active' || w.status === 'published' || w.status === 'available' || !w.status).slice(0, 15).map(workshop => {
+                                                                const dateStr = workshop.date instanceof Date ? workshop.date.toLocaleDateString('tr-TR', { day: 'numeric', month: 'short' }) : new Date(workshop.date).toLocaleDateString('tr-TR', { day: 'numeric', month: 'short' });
+                                                                return (
                                                                     <button
-                                                                        key={`all-${product.id}`}
+                                                                        key={`ws-${workshop.id}`}
                                                                         onClick={() => {
-                                                                            addItemToTable(product);
+                                                                            addItemToTable({
+                                                                                id: workshop.id,
+                                                                                name: `${workshop.title} (${dateStr})`,
+                                                                                price: workshop.price,
+                                                                                category: 'Atölye',
+                                                                                image: workshop.image || ''
+                                                                            });
                                                                             setShowProductSelector(false);
                                                                         }}
-                                                                        className="p-3 border border-gray-200 rounded-xl hover:border-brand-primary hover:bg-brand-primary/5 text-left transition-all flex flex-col justify-between shadow-sm"
+                                                                        className="p-3 bg-white border border-gray-200 rounded-xl hover:border-brand-primary hover:shadow-md text-left transition-all group flex flex-col justify-between"
                                                                     >
-                                                                        <span className="font-bold text-gray-800 text-sm leading-tight">{product.name}</span>
-                                                                        <span className="text-brand-primary font-bold mt-2 text-sm">₺{product.price}</span>
+                                                                        <div className="font-bold text-gray-700 group-hover:text-brand-primary transition-colors text-sm line-clamp-2">{workshop.title}</div>
+                                                                        <div className="text-xs text-gray-500 mt-1">{dateStr} - {workshop.time}</div>
+                                                                        <div className="text-brand-primary font-black mt-2 text-sm">₺{workshop.price}</div>
                                                                     </button>
-                                                                ))}
-                                                            </div>
+                                                                );
+                                                            })}
                                                         </div>
-                                                    );
-                                                });
-                                            })()}
-                                        </div>
+                                                    </div>
+                                                )}
+
+                                                {workshopDefinitions.length === 0 && workshops.filter(w => w.status === 'active' || w.status === 'published' || w.status === 'available' || !w.status).length === 0 && (
+                                                    <div className="text-center py-12">
+                                                        <p className="text-gray-400 font-medium">Aktif atölye veya paket bulunamadı.</p>
+                                                    </div>
+                                                )}
+                                            </div>
+                                        )}
                                     </div>
                                 </div>
                             )}
@@ -2107,6 +2208,55 @@ export default function POSPage() {
                 )
             }
 
+            {/* Checkout Confirm Modal */}
+            {showCheckoutConfirmModal && pendingPaymentContext && (
+                <div className="fixed inset-0 z-[65] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-in fade-in duration-200">
+                    <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm overflow-hidden animate-in zoom-in-95 duration-200">
+                        <div className="p-6 text-center border-b border-gray-100 bg-blue-50/50">
+                            <div className="w-16 h-16 bg-blue-100 rounded-full flex items-center justify-center mx-auto mb-4 shadow-sm">
+                                <HiOutlineCurrencyDollar className="w-8 h-8 text-blue-600" />
+                            </div>
+                            <h3 className="text-xl font-bold text-gray-900 mb-1">Ödeme Onayı</h3>
+                            <div className="text-3xl font-black text-brand-primary my-3">₺{pendingPaymentContext.totalAmount?.toFixed(2)}</div>
+                            <p className="text-gray-500 text-sm">
+                                Seçili işlemi tamamlayıp masayı kapatmak istediğinize emin misiniz?
+                            </p>
+                        </div>
+                        <div className="p-4 bg-white flex flex-col gap-2">
+                            <button
+                                onClick={() => {
+                                    setPendingPaymentContext(prev => prev ? { ...prev, willCloseTable: true } : null);
+                                    setShowCheckoutConfirmModal(false);
+                                    setShowPaymentMethodModal(true);
+                                }}
+                                className="w-full py-3 bg-green-600 hover:bg-green-700 text-white font-bold rounded-xl transition-all shadow-lg shadow-green-600/20"
+                            >
+                                Öde ve Masayı Kapat
+                            </button>
+                            <button
+                                onClick={() => {
+                                    setPendingPaymentContext(prev => prev ? { ...prev, willCloseTable: false } : null);
+                                    setShowCheckoutConfirmModal(false);
+                                    setShowPaymentMethodModal(true);
+                                }}
+                                className="w-full py-3 bg-brand-primary/10 hover:bg-brand-primary/20 text-brand-primary font-bold rounded-xl transition-colors"
+                            >
+                                Sadece Ödeme Al
+                            </button>
+                            <button
+                                onClick={() => {
+                                    setShowCheckoutConfirmModal(false);
+                                    setPendingPaymentContext(null);
+                                }}
+                                className="w-full py-3 bg-gray-100 hover:bg-gray-200 text-gray-600 font-bold rounded-xl transition-colors mt-2"
+                            >
+                                İptal
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
             {/* Payment Method Selection Modal */}
             {showPaymentMethodModal && (
                 <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-in fade-in duration-200">
@@ -2149,93 +2299,115 @@ export default function POSPage() {
                 </div>
             )}
             {/* Discount Modal */}
-            {showDiscountModal && (
-                <div className="fixed inset-0 z-[75] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-in fade-in duration-200">
-                    <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm overflow-hidden animate-in zoom-in-95 duration-200">
-                        <div className="p-6 text-center border-b border-gray-100 bg-orange-50">
-                            <div className="w-16 h-16 bg-orange-100 rounded-full flex items-center justify-center mx-auto mb-4">
-                                <HiOutlineCurrencyDollar className="w-8 h-8 text-orange-600" />
-                            </div>
-                            <h3 className="text-xl font-bold text-gray-900 mb-1">İndirim Uygula</h3>
-                            <p className="text-gray-500 text-sm">
-                                Seçili {selectedItemIds.size} ürüne uygulanacak indirim türü ve değeri
-                            </p>
-                        </div>
-                        <div className="p-6 space-y-4">
-                            {/* Toggle Switch */}
-                            <div className="flex bg-gray-100 p-1 rounded-xl">
-                                <button
-                                    onClick={() => setDiscountType('rate')}
-                                    className={`flex-1 py-2 text-sm font-bold rounded-lg transition-colors ${discountType === 'rate' ? 'bg-white shadow text-gray-900' : 'text-gray-500 hover:text-gray-700'}`}
-                                >
-                                    Oran (%)
-                                </button>
-                                <button
-                                    onClick={() => setDiscountType('amount')}
-                                    className={`flex-1 py-2 text-sm font-bold rounded-lg transition-colors ${discountType === 'amount' ? 'bg-white shadow text-gray-900' : 'text-gray-500 hover:text-gray-700'}`}
-                                >
-                                    Tutar (₺)
-                                </button>
-                            </div>
+            {showDiscountModal && (() => {
+                const selectedItemsList = selectedTable?.items.filter(i => i.uniqueId && selectedItemIds.has(i.uniqueId)) || [];
+                const totalSelectedPrice = selectedItemsList.reduce((sum, item) => sum + ((item.originalPrice !== undefined ? item.originalPrice : item.price) * item.quantity), 0);
 
-                            <div>
-                                <label className="block text-sm font-bold text-gray-700 mb-2">
-                                    {discountType === 'rate' ? 'İndirim Oranı (%)' : 'İndirim Tutarı (₺)'}
-                                </label>
-                                <input
-                                    type="number"
-                                    min="0"
-                                    max={discountType === 'rate' ? "100" : undefined}
-                                    value={discountRate}
-                                    onChange={(e) => setDiscountRate(e.target.value)}
-                                    placeholder={discountType === 'rate' ? "Örn: 10" : "Örn: 50"}
-                                    className="w-full px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl font-bold text-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500 outline-none transition-all placeholder:font-normal"
-                                    autoFocus
-                                />
-                            </div>
+                let discountedPrice = totalSelectedPrice;
+                const parsedDiscount = parseFloat(discountRate);
 
-                            {/* Quick Values */}
-                            <div className="flex gap-2 justify-center">
-                                {discountType === 'rate' ? (
-                                    [10, 20, 50].map(val => (
-                                        <button
-                                            key={val}
-                                            onClick={() => setDiscountRate(val.toString())}
-                                            className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 rounded-lg text-sm font-bold text-gray-600 transition-colors"
-                                        >
-                                            %{val}
-                                        </button>
-                                    ))
-                                ) : (
-                                    [10, 50, 100].map(val => (
-                                        <button
-                                            key={val}
-                                            onClick={() => setDiscountRate(val.toString())}
-                                            className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 rounded-lg text-sm font-bold text-gray-600 transition-colors"
-                                        >
-                                            ₺{val}
-                                        </button>
-                                    ))
+                if (!isNaN(parsedDiscount) && parsedDiscount > 0) {
+                    if (discountType === 'rate') {
+                        discountedPrice = totalSelectedPrice * (1 - (parsedDiscount / 100));
+                    } else if (discountType === 'amount') {
+                        discountedPrice = Math.max(0, totalSelectedPrice - parsedDiscount);
+                    }
+                }
+
+                return (
+                    <div className="fixed inset-0 z-[75] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-in fade-in duration-200">
+                        <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm overflow-hidden animate-in zoom-in-95 duration-200">
+                            <div className="p-6 text-center border-b border-gray-100 bg-orange-50">
+                                <div className="w-16 h-16 bg-orange-100 rounded-full flex items-center justify-center mx-auto mb-4">
+                                    <HiOutlineCurrencyDollar className="w-8 h-8 text-orange-600" />
+                                </div>
+                                <h3 className="text-xl font-bold text-gray-900 mb-2">İndirim Uygula</h3>
+                                <p className="text-gray-500 text-sm mb-2">
+                                    Seçili {selectedItemIds.size} ürün tutarı: <span className="font-bold text-gray-700">₺{totalSelectedPrice.toFixed(2)}</span>
+                                </p>
+                                {discountedPrice !== totalSelectedPrice && (
+                                    <div className="inline-block bg-orange-100/80 px-4 py-2 rounded-xl border border-orange-200 shadow-sm mt-1">
+                                        <span className="text-xs font-bold text-orange-600/80 uppercase tracking-wider block mb-0.5">İndirimli Tutar</span>
+                                        <span className="text-2xl font-black text-orange-600">₺{discountedPrice.toFixed(2)}</span>
+                                    </div>
                                 )}
                             </div>
-                        </div>
-                        <div className="p-4 bg-gray-50 border-t border-gray-100 flex gap-3">
-                            <button
-                                onClick={() => setShowDiscountModal(false)}
-                                className="flex-1 py-3 bg-white border border-gray-200 text-gray-700 font-bold rounded-xl hover:bg-gray-50 transition-colors"
-                            >
-                                İptal
-                            </button>
-                            <button
-                                onClick={applyDiscount}
-                                className="flex-1 py-3 bg-orange-500 text-white font-bold rounded-xl hover:bg-orange-600 transition-colors shadow-lg shadow-orange-500/20"
-                            >
-                                Uygula
-                            </button>
+                            <div className="p-6 space-y-4">
+                                {/* Toggle Switch */}
+                                <div className="flex bg-gray-100 p-1 rounded-xl">
+                                    <button
+                                        onClick={() => setDiscountType('rate')}
+                                        className={`flex-1 py-2 text-sm font-bold rounded-lg transition-colors ${discountType === 'rate' ? 'bg-white shadow text-gray-900' : 'text-gray-500 hover:text-gray-700'}`}
+                                    >
+                                        Oran (%)
+                                    </button>
+                                    <button
+                                        onClick={() => setDiscountType('amount')}
+                                        className={`flex-1 py-2 text-sm font-bold rounded-lg transition-colors ${discountType === 'amount' ? 'bg-white shadow text-gray-900' : 'text-gray-500 hover:text-gray-700'}`}
+                                    >
+                                        Tutar (₺)
+                                    </button>
+                                </div>
+
+                                <div>
+                                    <label className="block text-sm font-bold text-gray-700 mb-2">
+                                        {discountType === 'rate' ? 'İndirim Oranı (%)' : 'İndirim Tutarı (₺)'}
+                                    </label>
+                                    <input
+                                        type="number"
+                                        min="0"
+                                        max={discountType === 'rate' ? "100" : undefined}
+                                        value={discountRate}
+                                        onChange={(e) => setDiscountRate(e.target.value)}
+                                        placeholder={discountType === 'rate' ? "Örn: 10" : "Örn: 50"}
+                                        className="w-full px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl font-bold text-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500 outline-none transition-all placeholder:font-normal"
+                                        autoFocus
+                                    />
+                                </div>
+
+                                {/* Quick Values */}
+                                <div className="flex gap-2 justify-center">
+                                    {discountType === 'rate' ? (
+                                        [10, 20, 50].map(val => (
+                                            <button
+                                                key={val}
+                                                onClick={() => setDiscountRate(val.toString())}
+                                                className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 rounded-lg text-sm font-bold text-gray-600 transition-colors"
+                                            >
+                                                %{val}
+                                            </button>
+                                        ))
+                                    ) : (
+                                        [10, 50, 100].map(val => (
+                                            <button
+                                                key={val}
+                                                onClick={() => setDiscountRate(val.toString())}
+                                                className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 rounded-lg text-sm font-bold text-gray-600 transition-colors"
+                                            >
+                                                ₺{val}
+                                            </button>
+                                        ))
+                                    )}
+                                </div>
+                            </div>
+                            <div className="p-4 bg-gray-50 border-t border-gray-100 flex gap-3">
+                                <button
+                                    onClick={() => setShowDiscountModal(false)}
+                                    className="flex-1 py-3 bg-white border border-gray-200 text-gray-700 font-bold rounded-xl hover:bg-gray-50 transition-colors"
+                                >
+                                    İptal
+                                </button>
+                                <button
+                                    onClick={applyDiscount}
+                                    className="flex-1 py-3 bg-orange-500 text-white font-bold rounded-xl hover:bg-orange-600 transition-colors shadow-lg shadow-orange-500/20"
+                                >
+                                    Uygula
+                                </button>
+                            </div>
                         </div>
                     </div>
-                </div>
-            )}
+                );
+            })()}
 
             {/* Report Modal */}
             {isReportModalOpen && (

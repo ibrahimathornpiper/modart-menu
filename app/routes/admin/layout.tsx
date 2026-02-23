@@ -136,11 +136,12 @@ export default function AdminLayout() {
     // Menu items configuration
     const menuItems = [
         { to: "/admin", icon: <HiOutlineSquares2X2 className="w-5 h-5" />, label: "Genel Bakış", moduleId: "dashboard" },
-        { to: "/admin/pos", icon: <HiOutlineCalculator className="w-5 h-5" />, label: "Sipariş & POS", moduleId: "orders" },
-        { to: "/admin/customers", icon: <HiOutlineUsers className="w-5 h-5" />, label: "Müşteri Zekası", moduleId: "crm" },
-        { to: "/admin/campaigns", icon: <HiOutlineTag className="w-5 h-5" />, label: "Kampanyalar", moduleId: "campaigns" },
-        { to: "/admin/content", icon: <HiOutlineNewspaper className="w-5 h-5" />, label: "İçerik Yöneticisi", moduleId: "content" },
-        { to: "/admin/inventory", icon: <HiOutlineCube className="w-5 h-5" />, label: "Envanter & Stok", moduleId: "inventory" },
+        { to: "/admin/pos", icon: <HiOutlineCalculator className="w-5 h-5" />, label: "Sipariş Yönetimi", moduleId: "orders" },
+        { to: "/admin/customers", icon: <HiOutlineUsers className="w-5 h-5" />, label: "Müşteri Yönetimi", moduleId: "crm" },
+        { to: "/admin/campaigns", icon: <HiOutlineTag className="w-5 h-5" />, label: "Kampanya Yönetimi", moduleId: "campaigns" },
+        { to: "/admin/content", icon: <HiOutlineNewspaper className="w-5 h-5" />, label: "İçerik Yönetimi", moduleId: "content" },
+        { to: "/admin/workshop-definitions", icon: <HiOutlineCube className="w-5 h-5" />, label: "Atölye Merkezi", moduleId: "content" },
+        { to: "/admin/inventory", icon: <HiOutlineCube className="w-5 h-5" />, label: "Kaynak Yönetimi", moduleId: "inventory" },
         { to: "/admin/analytics", icon: <HiOutlineChartBar className="w-5 h-5" />, label: "Analitik", moduleId: "analytics" },
         { to: "/admin/settings", icon: <HiOutlineCog6Tooth className="w-5 h-5" />, label: "Erişim Ayarları", moduleId: "settings" },
         { to: "/admin/test", icon: <HiOutlineBeaker className="w-5 h-5" />, label: "Test", moduleId: "test" }

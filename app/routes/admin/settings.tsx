@@ -13,12 +13,12 @@ import { useToast } from '../../context/ToastContext';
 
 // Define modules with stable IDs
 const MODULES = [
-    { id: 'orders', label: 'SİPARİŞ & POS' },
-    { id: 'content', label: 'İÇERİK YÖNETİCİSİ' },
-    { id: 'crm', label: 'MÜŞTERİ ZEKASI' },
-    { id: 'inventory', label: 'ENVANTER & STOK' },
+    { id: 'orders', label: 'SİPARİŞ YÖNETİMİ' },
+    { id: 'content', label: 'İÇERİK YÖNETİMİ' },
+    { id: 'crm', label: 'MÜŞTERİ YÖNETİMİ' },
+    { id: 'inventory', label: 'KAYNAK YÖNETİMİ' },
     { id: 'analytics', label: 'ANALİTİK' },
-    { id: 'campaigns', label: 'KAMPANYALAR' },
+    { id: 'campaigns', label: 'KAMPANYA YÖNETİMİ' },
     { id: 'settings', label: 'ERİŞİM AYARLARI' }
 ];
 
