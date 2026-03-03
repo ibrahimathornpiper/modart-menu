@@ -1633,119 +1633,119 @@ export default function POSPage() {
                             </div>
 
                             {/* Actions Area */}
-                            <div className="p-4 border-t border-gray-100 space-y-3 bg-gray-50">
-                                {/* Ürün Ekle - Ana Aksiyon */}
-                                <button
-                                    onClick={() => setShowProductSelector(true)}
-                                    className="w-full py-3 bg-gray-900 text-white rounded-xl font-bold flex items-center justify-center gap-2 hover:bg-gray-800 transition-colors shadow-lg shadow-gray-200"
-                                >
-                                    <HiOutlinePlus className="w-5 h-5" />
-                                    Ürün Ekle
-                                </button>
-
-                                <div className="bg-white p-4 rounded-xl border border-gray-200 space-y-4">
-                                    {/* Özet Bilgiler */}
-                                    <div className="space-y-2 pb-3 border-b border-gray-100">
-                                        <div className="flex justify-between items-center text-xs font-semibold text-gray-400 uppercase tracking-wider">
-                                            <span>Masa Özeti</span>
-                                        </div>
-
-                                        <div className="flex justify-between items-center text-sm">
-                                            <span className="text-gray-500 font-medium">Toplam Sipariş</span>
-                                            <span className="font-bold text-gray-900">₺{(calculateTotal(selectedTable.items) + (selectedTable.paidTotal || 0)).toFixed(2)}</span>
-                                        </div>
-
-                                        {selectedTable.paidTotal > 0 && (
-                                            <div className="flex justify-between items-center text-sm text-green-600">
-                                                <span className="flex items-center gap-1 font-medium">
-                                                    <HiOutlineCheckCircle className="w-4 h-4" />
-                                                    Ödenen
-                                                </span>
-                                                <span className="font-bold">₺{selectedTable.paidTotal.toFixed(2)}</span>
-                                            </div>
-                                        )}
-
-                                        <div className="flex justify-between items-center pt-1">
-                                            <span className="text-lg font-bold text-gray-800">Kalan Tutar</span>
-                                            <span className="text-2xl font-black text-red-600">₺{calculateTotal(selectedTable.items).toFixed(2)}</span>
-                                        </div>
-                                    </div>
-
-                                    {/* Aksiyon Butonları */}
-                                    <div className="space-y-3">
-                                        {/* Seçili Ürün İşlemleri - Yan yana */}
-                                        <div className="grid grid-cols-2 gap-2">
-                                            <button
-                                                onClick={initiatePaySelectedItems}
-                                                disabled={selectedItemIds.size === 0 || payingSelected}
-                                                className={`py-3 px-1 text-xs font-bold rounded-xl transition-all flex flex-col items-center justify-center gap-1 border-2 ${selectedItemIds.size > 0
-                                                    ? 'border-brand-primary text-brand-primary bg-brand-primary/5 hover:bg-brand-primary/10'
-                                                    : 'border-gray-100 text-gray-300 cursor-not-allowed'
-                                                    }`}
-                                            >
-                                                <HiOutlineCurrencyDollar className="w-5 h-5" />
-                                                {payingSelected ? 'Ödeniyor...' : 'Seçileni Öde'}
-                                            </button>
-
-                                            <button
-                                                onClick={initiateTransfer}
-                                                disabled={selectedItemIds.size === 0 || payingSelected}
-                                                className={`py-3 px-1 text-xs font-bold rounded-xl transition-all flex flex-col items-center justify-center gap-1 border-2 ${selectedItemIds.size > 0
-                                                    ? 'border-blue-400 text-blue-500 bg-blue-50 hover:bg-blue-100'
-                                                    : 'border-gray-100 text-gray-300 cursor-not-allowed'
-                                                    }`}
-                                            >
-                                                <HiOutlineArrowRightOnRectangle className="w-5 h-5" />
-                                                Seçileni Aktar
-                                            </button>
-
-                                            <button
-                                                onClick={initiateDiscountForSelectedItems}
-                                                disabled={selectedItemIds.size === 0 || payingSelected}
-                                                className={`py-3 px-1 text-xs font-bold rounded-xl transition-all flex flex-col items-center justify-center gap-1 border-2 ${selectedItemIds.size > 0
-                                                    ? 'border-orange-400 text-orange-500 bg-orange-50 hover:bg-orange-100'
-                                                    : 'border-gray-100 text-gray-300 cursor-not-allowed'
-                                                    }`}
-                                            >
-                                                <HiOutlineCurrencyDollar className="w-5 h-5" />
-                                                İndirim Uygula
-                                            </button>
-
-                                            <button
-                                                onClick={removeDiscountFromSelectedItems}
-                                                disabled={selectedItemIds.size === 0 || payingSelected}
-                                                className={`py-3 px-1 text-xs font-bold rounded-xl transition-all flex flex-col items-center justify-center gap-1 border-2 ${selectedItemIds.size > 0
-                                                    ? 'border-red-400 text-red-500 bg-red-50 hover:bg-red-100'
-                                                    : 'border-gray-100 text-gray-300 cursor-not-allowed'
-                                                    }`}
-                                            >
-                                                <HiOutlineTrash className="w-5 h-5" />
-                                                İndirimi Kaldır
-                                            </button>
-                                        </div>
-
-                                        {/* Toplu Öde - Tam Genişlik */}
-                                        <button
-                                            onClick={initiatePayAllItems}
-                                            disabled={payingAll || (selectedTable.items.length === 0 && selectedTable.paidTotal === 0)}
-                                            className="w-full py-4 bg-green-500 text-white font-extrabold rounded-xl hover:bg-green-600 transition-all flex items-center justify-center gap-3 shadow-md shadow-green-200 disabled:opacity-50 disabled:grayscale"
-                                        >
-                                            <HiOutlineCheckCircle className="w-6 h-6" />
-                                            {payingAll ? 'İşlem Yapılıyor...' : 'TOPLU ÖDEME AL / KAPAT'}
-                                        </button>
-                                    </div>
-
-                                    {/* Vazgeç/Kapat */}
+                            <div className="p-3 border-t border-gray-100 space-y-2 bg-gray-50 flex-none">
+                                <div className="flex gap-2">
+                                    {/* Ürün Ekle - Ana Aksiyon */}
+                                    <button
+                                        onClick={() => setShowProductSelector(true)}
+                                        className="flex-[2] py-2 bg-gray-900 text-white rounded-lg text-sm font-bold flex items-center justify-center gap-1.5 hover:bg-gray-800 transition-colors shadow-sm"
+                                    >
+                                        <HiOutlinePlus className="w-4 h-4" />
+                                        Ürün Ekle
+                                    </button>
                                     <button
                                         onClick={() => {
                                             setSelectedTableId(null);
                                             setSelectedItemIds(new Set());
                                             setPaymentQuantities({});
                                         }}
-                                        className="w-full py-2 text-gray-400 font-semibold text-sm hover:text-gray-600 transition-colors"
+                                        className="flex-[1] py-2 bg-gray-200 text-gray-700 font-bold rounded-lg text-sm hover:bg-gray-300 transition-colors"
                                     >
-                                        İşlemi İptal Et
+                                        Kapat
                                     </button>
+                                </div>
+
+                                <div className="bg-white p-3 rounded-lg border border-gray-200 space-y-2">
+                                    {/* Özet Bilgiler */}
+                                    <div className="flex flex-col gap-1 pb-2 border-b border-gray-100">
+                                        <div className="flex justify-between items-center text-xs">
+                                            <span className="text-gray-500 font-medium">Sipariş Toplamı</span>
+                                            <span className="font-bold text-gray-900">₺{(calculateTotal(selectedTable.items) + (selectedTable.paidTotal || 0)).toFixed(2)}</span>
+                                        </div>
+
+                                        {selectedTable.paidTotal > 0 && (
+                                            <div className="flex justify-between items-center text-xs text-green-600">
+                                                <span className="flex items-center gap-1 font-medium">
+                                                    <HiOutlineCheckCircle className="w-3 h-3" />
+                                                    Ödenen
+                                                </span>
+                                                <span className="font-bold">₺{selectedTable.paidTotal.toFixed(2)}</span>
+                                            </div>
+                                        )}
+
+                                        <div className="flex justify-between items-center mt-0.5">
+                                            <span className="text-sm font-bold text-gray-800">Kalan Tutar</span>
+                                            <span className="text-lg font-black text-red-600">₺{calculateTotal(selectedTable.items).toFixed(2)}</span>
+                                        </div>
+                                    </div>
+
+                                    {/* Aksiyon Butonları */}
+                                    <div className="flex flex-col gap-2">
+                                        {/* Seçili Ürün İşlemleri - Çok daha kompakt grid */}
+                                        <div className="grid grid-cols-4 gap-1.5">
+                                            <button
+                                                onClick={initiatePaySelectedItems}
+                                                disabled={selectedItemIds.size === 0 || payingSelected}
+                                                className={`py-1.5 px-1 text-[10px] font-bold rounded transition-all flex flex-col items-center justify-center gap-0.5 border ${selectedItemIds.size > 0
+                                                    ? 'border-brand-primary text-brand-primary bg-brand-primary/5 hover:bg-brand-primary/10'
+                                                    : 'border-gray-100 text-gray-300 cursor-not-allowed'
+                                                    }`}
+                                                title="Seçileni Öde"
+                                            >
+                                                <HiOutlineCurrencyDollar className="w-4 h-4" />
+                                                Seçileni Öde
+                                            </button>
+
+                                            <button
+                                                onClick={initiateTransfer}
+                                                disabled={selectedItemIds.size === 0 || payingSelected}
+                                                className={`py-1.5 px-1 text-[10px] font-bold rounded transition-all flex flex-col items-center justify-center gap-0.5 border ${selectedItemIds.size > 0
+                                                    ? 'border-blue-400 text-blue-500 bg-blue-50 hover:bg-blue-100'
+                                                    : 'border-gray-100 text-gray-300 cursor-not-allowed'
+                                                    }`}
+                                                title="Aktar"
+                                            >
+                                                <HiOutlineArrowRightOnRectangle className="w-4 h-4" />
+                                                Aktar
+                                            </button>
+
+                                            <button
+                                                onClick={initiateDiscountForSelectedItems}
+                                                disabled={selectedItemIds.size === 0 || payingSelected}
+                                                className={`py-1.5 px-1 text-[10px] font-bold rounded transition-all flex flex-col items-center justify-center gap-0.5 border ${selectedItemIds.size > 0
+                                                    ? 'border-orange-400 text-orange-500 bg-orange-50 hover:bg-orange-100'
+                                                    : 'border-gray-100 text-gray-300 cursor-not-allowed'
+                                                    }`}
+                                                title="İndirim"
+                                            >
+                                                <HiOutlineCurrencyDollar className="w-4 h-4" />
+                                                İndirim
+                                            </button>
+
+                                            <button
+                                                onClick={removeDiscountFromSelectedItems}
+                                                disabled={selectedItemIds.size === 0 || payingSelected}
+                                                className={`py-1.5 px-0.5 text-[10px] font-bold rounded transition-all flex flex-col items-center justify-center gap-0.5 border ${selectedItemIds.size > 0
+                                                    ? 'border-red-400 text-red-500 bg-red-50 hover:bg-red-100'
+                                                    : 'border-gray-100 text-gray-300 cursor-not-allowed'
+                                                    }`}
+                                                title="İndr. Kaldır"
+                                            >
+                                                <HiOutlineTrash className="w-4 h-4" />
+                                                İndr. Kaldır
+                                            </button>
+                                        </div>
+
+                                        {/* Toplu Öde */}
+                                        <button
+                                            onClick={initiatePayAllItems}
+                                            disabled={payingAll || (selectedTable.items.length === 0 && selectedTable.paidTotal === 0)}
+                                            className="w-full py-2.5 bg-green-500 text-white font-bold rounded-lg hover:bg-green-600 transition-all flex items-center justify-center gap-2 shadow-sm disabled:opacity-50 disabled:grayscale text-sm"
+                                        >
+                                            <HiOutlineCheckCircle className="w-5 h-5" />
+                                            {payingAll ? 'İşlem...' : 'TOPLU ÖDE / KAPAT'}
+                                        </button>
+                                    </div>
                                 </div>
                             </div>
 
@@ -1828,7 +1828,7 @@ export default function POSPage() {
                                                         <h4 className="border-l-4 border-brand-primary pl-2 text-sm font-bold text-gray-800 uppercase tracking-wide mb-3 flex items-center gap-1.5 opacity-90">
                                                             Sık Kullanılanlar / Popüler
                                                         </h4>
-                                                        <div className="grid grid-cols-2 min-[400px]:grid-cols-3 gap-3">
+                                                        <div className="grid grid-cols-2 min-[400px]:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3">
                                                             {prioritizedProducts.map(product => (
                                                                 <button
                                                                     key={`pri-${product.id}`}
@@ -1878,7 +1878,7 @@ export default function POSPage() {
                                                                         {category}
                                                                     </h4>
                                                                     {categoryProducts.length > 0 ? (
-                                                                        <div className="grid grid-cols-2 min-[400px]:grid-cols-3 gap-3">
+                                                                        <div className="grid grid-cols-2 min-[400px]:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3">
                                                                             {categoryProducts.map(product => (
                                                                                 <button
                                                                                     key={product.id}
@@ -1912,7 +1912,7 @@ export default function POSPage() {
                                                         <h4 className="border-l-4 border-brand-primary pl-2 text-sm font-bold text-gray-800 uppercase tracking-wide mb-4 opacity-90">
                                                             Aylık Atölye Paketleri
                                                         </h4>
-                                                        <div className="grid grid-cols-2 min-[400px]:grid-cols-3 gap-3">
+                                                        <div className="grid grid-cols-2 min-[400px]:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3">
                                                             {workshopDefinitions.map(def => (
                                                                 <button
                                                                     key={`def-${def.id}`}
@@ -1942,7 +1942,7 @@ export default function POSPage() {
                                                         <h4 className="border-l-4 border-brand-primary pl-2 text-sm font-bold text-gray-800 uppercase tracking-wide mb-4 opacity-90">
                                                             Yaklaşan Tekil Atölyeler
                                                         </h4>
-                                                        <div className="grid grid-cols-2 min-[400px]:grid-cols-3 gap-3">
+                                                        <div className="grid grid-cols-2 min-[400px]:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3">
                                                             {workshops.filter(w => w.status === 'active' || w.status === 'published' || w.status === 'available' || !w.status).slice(0, 15).map(workshop => {
                                                                 const dateStr = workshop.date instanceof Date ? workshop.date.toLocaleDateString('tr-TR', { day: 'numeric', month: 'short' }) : new Date(workshop.date).toLocaleDateString('tr-TR', { day: 'numeric', month: 'short' });
                                                                 return (
