@@ -1828,7 +1828,7 @@ export default function POSPage() {
                                                         <h4 className="border-l-4 border-brand-primary pl-2 text-sm font-bold text-gray-800 uppercase tracking-wide mb-3 flex items-center gap-1.5 opacity-90">
                                                             Sık Kullanılanlar / Popüler
                                                         </h4>
-                                                        <div className="grid grid-cols-2 min-[400px]:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3">
+                                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                                             {prioritizedProducts.map(product => (
                                                                 <button
                                                                     key={`pri-${product.id}`}
@@ -1836,10 +1836,14 @@ export default function POSPage() {
                                                                         addItemToTable(product);
                                                                         setShowProductSelector(false);
                                                                     }}
-                                                                    className="p-3 bg-brand-primary/5 border border-brand-primary/20 rounded-xl hover:border-brand-primary hover:bg-brand-primary/10 text-left transition-all group flex flex-col justify-between"
+                                                                    className="p-4 bg-white border border-gray-200 rounded-2xl hover:border-brand-primary hover:shadow-lg hover:-translate-y-1 text-left transition-all duration-300 group flex flex-col justify-between h-full relative overflow-hidden"
                                                                 >
-                                                                    <div className="font-bold text-gray-900 group-hover:text-brand-primary transition-colors text-sm">{product.name}</div>
-                                                                    <div className="text-brand-primary font-black mt-2 text-sm">₺{product.price}</div>
+                                                                    <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-brand-primary to-brand-primary/50 opacity-0 group-hover:opacity-100 transition-opacity"></div>
+                                                                    <div>
+                                                                        <div className="font-bold text-gray-900 group-hover:text-brand-primary transition-colors text-base line-clamp-2">{product.name}</div>
+                                                                        <div className="text-xs text-brand-primary/80 mt-1.5 font-medium uppercase tracking-wider">{product.category}</div>
+                                                                    </div>
+                                                                    <div className="text-brand-primary font-black mt-4 text-lg">₺{product.price}</div>
                                                                 </button>
                                                             ))}
                                                         </div>
@@ -1878,7 +1882,7 @@ export default function POSPage() {
                                                                         {category}
                                                                     </h4>
                                                                     {categoryProducts.length > 0 ? (
-                                                                        <div className="grid grid-cols-2 min-[400px]:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3">
+                                                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                                                             {categoryProducts.map(product => (
                                                                                 <button
                                                                                     key={product.id}
@@ -1886,10 +1890,14 @@ export default function POSPage() {
                                                                                         addItemToTable(product);
                                                                                         setShowProductSelector(false);
                                                                                     }}
-                                                                                    className="p-3 bg-white border border-gray-200 rounded-xl hover:border-brand-primary hover:shadow-md text-left transition-all group flex flex-col justify-between"
+                                                                                    className="p-4 bg-white border border-gray-200 rounded-2xl hover:border-brand-primary hover:shadow-lg hover:-translate-y-1 text-left transition-all duration-300 group flex flex-col justify-between h-full relative overflow-hidden"
                                                                                 >
-                                                                                    <div className="font-bold text-gray-700 group-hover:text-brand-primary transition-colors text-sm">{product.name}</div>
-                                                                                    <div className="text-brand-primary font-black mt-2 text-sm">₺{product.price}</div>
+                                                                                    <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-brand-primary to-brand-primary/50 opacity-0 group-hover:opacity-100 transition-opacity"></div>
+                                                                                    <div>
+                                                                                        <div className="font-bold text-gray-900 group-hover:text-brand-primary transition-colors text-base line-clamp-2">{product.name}</div>
+                                                                                        <div className="text-xs text-brand-primary/80 mt-1.5 font-medium uppercase tracking-wider">{product.category}</div>
+                                                                                    </div>
+                                                                                    <div className="text-brand-primary font-black mt-4 text-lg">₺{product.price}</div>
                                                                                 </button>
                                                                             ))}
                                                                         </div>
@@ -1912,7 +1920,7 @@ export default function POSPage() {
                                                         <h4 className="border-l-4 border-brand-primary pl-2 text-sm font-bold text-gray-800 uppercase tracking-wide mb-4 opacity-90">
                                                             Aylık Atölye Paketleri
                                                         </h4>
-                                                        <div className="grid grid-cols-2 min-[400px]:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3">
+                                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                                             {workshopDefinitions.map(def => (
                                                                 <button
                                                                     key={`def-${def.id}`}
@@ -1926,10 +1934,14 @@ export default function POSPage() {
                                                                         });
                                                                         setShowProductSelector(false);
                                                                     }}
-                                                                    className="p-3 bg-indigo-50 border border-indigo-100 rounded-xl hover:border-indigo-300 hover:shadow-md text-left transition-all group flex flex-col justify-between"
+                                                                    className="p-4 bg-indigo-50/30 border border-indigo-100 rounded-2xl hover:border-indigo-400 hover:shadow-lg hover:-translate-y-1 text-left transition-all duration-300 group flex flex-col justify-between h-full relative overflow-hidden"
                                                                 >
-                                                                    <div className="font-bold text-indigo-900 group-hover:text-indigo-700 transition-colors text-sm">{def.name}</div>
-                                                                    <div className="text-indigo-600 font-black mt-2 text-sm">₺{def.price}</div>
+                                                                    <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-indigo-500 to-indigo-400 opacity-0 group-hover:opacity-100 transition-opacity"></div>
+                                                                    <div>
+                                                                        <div className="font-bold text-indigo-950 group-hover:text-indigo-700 transition-colors text-base line-clamp-2">{def.name}</div>
+                                                                        <div className="text-xs text-indigo-600/80 mt-1.5 font-medium uppercase tracking-wider">Atölye Paketi</div>
+                                                                    </div>
+                                                                    <div className="text-indigo-700 font-black mt-4 text-lg">₺{def.price}</div>
                                                                 </button>
                                                             ))}
                                                         </div>
@@ -1942,7 +1954,7 @@ export default function POSPage() {
                                                         <h4 className="border-l-4 border-brand-primary pl-2 text-sm font-bold text-gray-800 uppercase tracking-wide mb-4 opacity-90">
                                                             Yaklaşan Tekil Atölyeler
                                                         </h4>
-                                                        <div className="grid grid-cols-2 min-[400px]:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3">
+                                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                                             {workshops.filter(w => w.status === 'active' || w.status === 'published' || w.status === 'available' || !w.status).slice(0, 15).map(workshop => {
                                                                 const dateStr = workshop.date instanceof Date ? workshop.date.toLocaleDateString('tr-TR', { day: 'numeric', month: 'short' }) : new Date(workshop.date).toLocaleDateString('tr-TR', { day: 'numeric', month: 'short' });
                                                                 return (
@@ -1958,11 +1970,14 @@ export default function POSPage() {
                                                                             });
                                                                             setShowProductSelector(false);
                                                                         }}
-                                                                        className="p-3 bg-white border border-gray-200 rounded-xl hover:border-brand-primary hover:shadow-md text-left transition-all group flex flex-col justify-between"
+                                                                        className="p-4 bg-white border border-gray-200 rounded-2xl hover:border-brand-primary hover:shadow-lg hover:-translate-y-1 text-left transition-all duration-300 group flex flex-col justify-between h-full relative overflow-hidden"
                                                                     >
-                                                                        <div className="font-bold text-gray-700 group-hover:text-brand-primary transition-colors text-sm line-clamp-2">{workshop.title}</div>
-                                                                        <div className="text-xs text-gray-500 mt-1">{dateStr} - {workshop.time}</div>
-                                                                        <div className="text-brand-primary font-black mt-2 text-sm">₺{workshop.price}</div>
+                                                                        <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-brand-primary to-brand-primary/50 opacity-0 group-hover:opacity-100 transition-opacity"></div>
+                                                                        <div>
+                                                                            <div className="font-bold text-gray-900 group-hover:text-brand-primary transition-colors text-base line-clamp-2">{workshop.title}</div>
+                                                                            <div className="text-sm text-gray-500 mt-1.5 font-medium">🗓 {dateStr} • ⏰ {workshop.time}</div>
+                                                                        </div>
+                                                                        <div className="text-brand-primary font-black mt-4 text-lg">₺{workshop.price}</div>
                                                                     </button>
                                                                 );
                                                             })}
