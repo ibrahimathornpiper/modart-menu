@@ -18,11 +18,11 @@ export default defineConfig({
     },
     proxy: {
       '/api': {
-        target: process.env.VITE_API_URL || 'http://backend:3101',
+        target: process.env.VITE_API_URL || 'http://127.0.0.1:3101',
         changeOrigin: true,
       },
       '/uploads': {
-        target: process.env.VITE_API_URL || 'http://backend:3101',
+        target: process.env.VITE_API_URL || 'http://127.0.0.1:3101',
         changeOrigin: true,
       },
     },

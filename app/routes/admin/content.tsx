@@ -64,6 +64,7 @@ export default function ContentPage() {
         image: '',
         stockId: ''
     });
+    const [newItemType, setNewItemType] = useState<'menu' | 'urunler'>('menu');
 
     // Load data on mount
     useEffect(() => {
@@ -223,6 +224,7 @@ export default function ContentPage() {
     // Filters and Logic
     const menuCategories = categories.filter(c => c.type === 'menu').map(c => c.name.toLowerCase());
     const availableCategories = categories.filter(c => activeSection === 'urunler' ? c.type !== 'menu' : c.type === 'menu').map(c => c.name);
+    const modalAddCategories = categories.filter(c => newItemType === 'urunler' ? c.type !== 'menu' : c.type === 'menu').map(c => c.name);
 
     const activeProducts = menuItems.filter(item => {
         const isCafeCategory = menuCategories.includes(item.category.toLowerCase());
@@ -275,7 +277,10 @@ export default function ContentPage() {
                 <div className="flex flex-wrap gap-2">
                     <button
                         onClick={() => {
-                            setNewItem({ name: '', category: availableCategories.length > 0 ? availableCategories[0] : '', price: '', description: '', image: '', stockId: '' });
+                            const initialType = activeSection === 'urunler' ? 'urunler' : 'menu';
+                            setNewItemType(initialType);
+                            const cats = categories.filter(c => initialType === 'urunler' ? c.type !== 'menu' : c.type === 'menu').map(c => c.name);
+                            setNewItem({ name: '', category: cats.length > 0 ? cats[0] : '', price: '', description: '', image: '', stockId: '' });
                             setIsAddModalOpen(true);
                         }}
                         className="px-4 py-2 bg-brand-primary text-white rounded-lg text-sm font-medium hover:bg-brand-primary/90 flex items-center gap-2"
@@ -318,7 +323,10 @@ export default function ContentPage() {
                     <div className="flex gap-2">
                         <button
                             onClick={() => {
-                                setNewItem({ name: '', category: availableCategories.length > 0 ? availableCategories[0] : '', price: '', description: '', image: '', stockId: '' });
+                                const initialType = activeSection === 'urunler' ? 'urunler' : 'menu';
+                                setNewItemType(initialType);
+                                const cats = categories.filter(c => initialType === 'urunler' ? c.type !== 'menu' : c.type === 'menu').map(c => c.name);
+                                setNewItem({ name: '', category: cats.length > 0 ? cats[0] : '', price: '', description: '', image: '', stockId: '' });
                                 setIsAddModalOpen(true);
                             }}
                             className="bg-brand-primary text-white p-2.5 rounded-xl shadow-lg shadow-brand-primary/20 hover:scale-105 active:scale-95 transition-all"
@@ -556,6 +564,35 @@ export default function ContentPage() {
                         </div>
                         <form onSubmit={handleAddItem} className="p-6 space-y-4 overflow-y-auto">
                             <div>
+                                <label className="block text-sm font-medium text-gray-700 mb-1">EKLENECEK YER</label>
+                                <div className="flex gap-4 mb-4">
+                                    <label className="flex items-center gap-2">
+                                        <input
+                                            type="radio"
+                                            value="menu"
+                                            checked={newItemType === 'menu'}
+                                            onChange={() => {
+                                                setNewItemType('menu');
+                                                const cats = categories.filter(c => c.type === 'menu').map(c => c.name);
+                                                setNewItem(prev => ({ ...prev, category: cats.length > 0 ? cats[0] : '' }));
+                                            }}
+                                        /> Menü
+                                    </label>
+                                    <label className="flex items-center gap-2">
+                                        <input
+                                            type="radio"
+                                            value="urunler"
+                                            checked={newItemType === 'urunler'}
+                                            onChange={() => {
+                                                setNewItemType('urunler');
+                                                const cats = categories.filter(c => c.type !== 'menu').map(c => c.name);
+                                                setNewItem(prev => ({ ...prev, category: cats.length > 0 ? cats[0] : '' }));
+                                            }}
+                                        /> Ürünler
+                                    </label>
+                                </div>
+                            </div>
+                            <div>
                                 <label className="block text-sm font-medium text-gray-700 mb-1">ÖĞE ADI</label>
                                 <input type="text" required value={newItem.name} onChange={e => setNewItem({ ...newItem, name: e.target.value })} className="w-full px-3 py-2 border border-gray-300 rounded-lg" />
                             </div>
@@ -564,7 +601,7 @@ export default function ContentPage() {
                                     <label className="block text-sm font-medium text-gray-700 mb-1">KATEGORİ</label>
                                     <select required value={newItem.category} onChange={e => setNewItem({ ...newItem, category: e.target.value })} className="w-full px-3 py-2 border border-gray-300 rounded-lg">
                                         <option value="">Seçin</option>
-                                        {availableCategories.map(cat => <option key={cat} value={cat}>{cat}</option>)}
+                                        {modalAddCategories.map(cat => <option key={cat} value={cat}>{cat}</option>)}
                                     </select>
                                 </div>
                                 <div>

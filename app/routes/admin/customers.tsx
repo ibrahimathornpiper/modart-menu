@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { HiOutlineMagnifyingGlass, HiOutlineXMark, HiOutlineSparkles, HiOutlinePencilSquare, HiOutlineTrash, HiOutlineUser, HiOutlineShoppingBag, HiOutlineCalendar, HiChevronUp, HiChevronDown } from "react-icons/hi2";
+import { HiOutlineMagnifyingGlass, HiOutlineXMark, HiOutlineSparkles, HiOutlinePencilSquare, HiOutlineTrash, HiOutlineUser, HiOutlineShoppingBag, HiOutlineCalendar, HiChevronUp, HiChevronDown, HiOutlinePlus } from "react-icons/hi2";
 import { customersAPI, workshopsAPI, customerCategoriesAPI, workshopDefinitionsAPI, type Customer, type Order, type CustomerCategory } from '../../services/api';
 import { useConfirm } from '../../context/ConfirmContext';
 import { useToast } from '../../context/ToastContext';
@@ -418,10 +418,6 @@ export default function CustomersPage() {
                 const isMonthly = (workshop.title || '').toLowerCase().includes('aylık') || (workshop.type || '').toLowerCase().includes('aylık');
                 const requiredHak = isMonthly ? 4 : 1;
 
-                if ((selectedCustomer.remainingTokens || 0) < requiredHak) {
-                    return showAlert(`Bakiye yetersiz. Bu atölye türü için en az ${requiredHak} hak bakiyesi gerekmektedir.`, 'error');
-                }
-
                 // Find enough active tokens across all groups
                 let activeTokensToDeduct: any[] = [];
                 for (const group of customerTokens) {
@@ -429,16 +425,19 @@ export default function CustomersPage() {
                     activeTokensToDeduct.push(...activeInGroup);
                 }
 
-                if (activeTokensToDeduct.length < requiredHak) {
-                    return showAlert('Yeterli sayıda aktif Hak bulunamadı. Lütfen sayfayı yenileyin.', 'error');
-                }
-
-                // We only need precisely requiredHak amount
+                // We only need up to requiredHak amount
                 activeTokensToDeduct = activeTokensToDeduct.slice(0, requiredHak);
+
+                const shortage = requiredHak - activeTokensToDeduct.length;
 
                 // Deduct Tokens 
                 for (const token of activeTokensToDeduct) {
                     await customersAPI.deleteToken(selectedCustomer.id, token.id);
+                }
+
+                // If short on tokens, generate debt tokens
+                if (shortage > 0) {
+                    await customersAPI.addDebtTokens(selectedCustomer.id, shortage, workshop.definitionId);
                 }
 
                 // Register user to Workshop
@@ -486,25 +485,23 @@ export default function CustomersPage() {
                 const isMonthly = (workshop.title || '').toLowerCase().includes('aylık') || (workshop.type || '').toLowerCase().includes('aylık');
                 const requiredHak = isMonthly ? 4 : 1;
 
-                if ((selectedCustomer.remainingTokens || 0) < requiredHak) {
-                    return showAlert(`Bakiye yetersiz. En az ${requiredHak} hak gerekiyor.`, 'error');
-                }
-
-                // Deduct Tokens 
+                // Find enough active tokens across all groups
                 let activeTokensToDeduct: any[] = [];
                 for (const group of customerTokens) {
                     const activeInGroup = (group.tokens || []).filter((t: any) => t.status === 'active');
                     activeTokensToDeduct.push(...activeInGroup);
                 }
 
-                if (activeTokensToDeduct.length < requiredHak) {
-                    return showAlert('Yeterli sayıda aktif Hak bulunamadı.', 'error');
-                }
-
+                // Dedcut up to requiredHak
                 activeTokensToDeduct = activeTokensToDeduct.slice(0, requiredHak);
+                const shortage = requiredHak - activeTokensToDeduct.length;
 
                 for (const token of activeTokensToDeduct) {
                     await customersAPI.deleteToken(selectedCustomer.id, token.id);
+                }
+
+                if (shortage > 0) {
+                    await customersAPI.addDebtTokens(selectedCustomer.id, shortage, workshop.definitionId);
                 }
 
                 await workshopsAPI.register(workshop.id, {
@@ -1197,6 +1194,80 @@ export default function CustomersPage() {
                                             <div className="flex justify-between items-center mb-4 border-b border-gray-100 pb-4">
                                                 <div className="flex items-center gap-4">
                                                     <h5 className="font-bold text-gray-800 flex items-center gap-2">
+                                                        <HiOutlineSparkles className="text-brand-primary" />
+                                                        Mevcut Paketler & Haklar
+                                                    </h5>
+                                                </div>
+                                            </div>
+
+                                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 animate-in fade-in duration-300">
+                                                {customerTokens && customerTokens.length > 0 ? (
+                                                    customerTokens.map((group, idx) => (
+                                                        <div key={idx} className="bg-white border text-sm border-gray-200 rounded-xl p-4 shadow-sm relative">
+                                                            <div className="flex justify-between items-start mb-2">
+                                                                <div>
+                                                                    <div className="font-bold text-gray-900">{group.definitionName}</div>
+                                                                    <div className="text-xs text-gray-500 mt-0.5">Toplam: {group.totalTokens} Hak</div>
+                                                                </div>
+                                                                {group.status === 'frozen' ? (
+                                                                    <span className="bg-blue-100 text-blue-700 text-[10px] font-bold px-2 py-0.5 rounded uppercase tracking-wider">
+                                                                        DONDURULDU
+                                                                    </span>
+                                                                ) : group.remainingTokens === 0 ? (
+                                                                    <span className="bg-gray-100 text-gray-500 text-[10px] font-bold px-2 py-0.5 rounded uppercase tracking-wider">
+                                                                        BİTTİ
+                                                                    </span>
+                                                                ) : (
+                                                                    <span className="bg-green-100 text-green-700 text-[10px] font-bold px-2 py-0.5 rounded uppercase tracking-wider">
+                                                                        AKTİF
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                            <div className="flex items-center justify-between text-xs mt-3 bg-gray-50 rounded-lg p-2 border border-gray-100">
+                                                                <div className="font-medium">
+                                                                    Kalan: <span className="text-brand-primary text-sm font-bold ml-1">{group.remainingTokens}</span>
+                                                                </div>
+                                                                <div className="text-gray-500">
+                                                                    Kullanılan: {group.usedTokens}
+                                                                </div>
+                                                            </div>
+
+                                                            {group.remainingTokens > 0 && (
+                                                                <div className="mt-4 flex justify-end">
+                                                                    {group.status === 'frozen' ? (
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={() => handleUnfreezeTokens(group.definitionId)}
+                                                                            className="w-full text-center px-3 py-1.5 bg-brand-primary text-white hover:bg-brand-primary/90 text-xs font-bold rounded shadow-sm transition-colors"
+                                                                        >
+                                                                            ▶ Paketi Aktifleştir
+                                                                        </button>
+                                                                    ) : (
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={() => handleFreezeTokens(group.definitionId)}
+                                                                            className="w-full text-center px-3 py-1.5 bg-white border border-blue-200 text-blue-600 hover:bg-blue-50 text-xs font-bold rounded shadow-sm transition-colors"
+                                                                        >
+                                                                            ⏸ Paketi Dondur
+                                                                        </button>
+                                                                    )}
+                                                                </div>
+                                                            )}
+                                                        </div>
+                                                    ))
+                                                ) : (
+                                                    <div className="col-span-full py-6 text-center text-gray-500 bg-gray-50 rounded-xl border border-gray-200 border-dashed text-sm">
+                                                        <HiOutlineShoppingBag className="w-8 h-8 mx-auto text-gray-300 mb-2" />
+                                                        Müşterinin üzerinde tanımlı bir atölye paketi bulunamadı.
+                                                    </div>
+                                                )}
+                                            </div>
+                                        </div>
+
+                                        <div className="mt-8 mb-6">
+                                            <div className="flex justify-between items-center mb-4 border-b border-gray-100 pb-4">
+                                                <div className="flex items-center gap-4">
+                                                    <h5 className="font-bold text-gray-800 flex items-center gap-2">
                                                         <HiOutlineCalendar className="text-blue-500" />
                                                         Geçmiş Katılımlar
                                                     </h5>
@@ -1335,13 +1406,10 @@ export default function CustomersPage() {
                                                                                 <button
                                                                                     type="button"
                                                                                     onClick={() => handleRegisterWithHak(w)}
-                                                                                    disabled={!canRegister}
-                                                                                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${canRegister
-                                                                                        ? 'bg-brand-primary text-white hover:bg-brand-primary/90 shadow-sm'
-                                                                                        : 'bg-gray-200 text-gray-400 cursor-not-allowed'
-                                                                                        }`}
+                                                                                    className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-colors flex items-center gap-1 ml-auto ${canRegister ? 'bg-brand-primary text-white hover:bg-brand-primary/90' : 'bg-orange-500 text-white hover:bg-orange-600'}`}
                                                                                 >
-                                                                                    {canRegister ? 'Kayıt Ol' : 'Bakiye Yetersiz'}
+                                                                                    <HiOutlinePlus className="w-4 h-4" />
+                                                                                    {canRegister ? 'Kayıt Ol' : 'Eksi Hakla Kayıt'}
                                                                                 </button>
                                                                             </td>
                                                                         </tr>

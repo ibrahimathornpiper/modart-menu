@@ -18,6 +18,7 @@ import {
     HiOutlineBeaker
 } from "react-icons/hi2";
 import { useAuth } from '../../context/AuthContext';
+import AdminChatbot from '../../components/AdminChatbot';
 
 // Module ID to route path mapping
 const MODULE_ROUTES: Record<string, string> = {
@@ -349,6 +350,8 @@ export default function AdminLayout() {
                     <Outlet />
                 </div>
             </main>
+
+            <AdminChatbot />
         </div>
     );
 }

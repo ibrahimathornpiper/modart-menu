@@ -1,4 +1,3 @@
-
 import express from 'express';
 import { prisma } from './db';
 import path from 'path';
@@ -10,6 +9,8 @@ import passport from 'passport';
 import { Strategy as GoogleStrategy } from 'passport-google-oauth20';
 import { Strategy as FacebookStrategy } from 'passport-facebook';
 import { Strategy as InstagramStrategy } from 'passport-instagram';
+import Stripe from 'stripe';
+import { GoogleGenAI } from '@google/genai';
 
 const router = express.Router();
 
@@ -1395,6 +1396,8 @@ router.get('/customers', async (req, res) => {
             // Token archiving: check if customer has any remaining active tokens
             const totalTokens = (c.tokens || []).length;
             const activeTokens = (c.tokens || []).filter((t: any) => t.status === 'active' || t.status === 'frozen').length;
+            const debtTokens = (c.tokens || []).filter((t: any) => t.status === 'debt').length;
+            const remainingTokens = activeTokens - debtTokens;
             const hasActiveTokens = activeTokens > 0;
 
             const { orders, registrations, tokens, ...rest } = c;
@@ -1406,7 +1409,7 @@ router.get('/customers', async (req, res) => {
                 hasDebt,
                 hasAbsenteeism,
                 hasActiveTokens,
-                remainingTokens: activeTokens,
+                remainingTokens,
                 totalTokens
             };
         });
@@ -1521,9 +1524,11 @@ router.get('/customers/:id/tokens', async (req, res) => {
                 grouped[defId].usedTokens++;
             } else if (token.status === 'active' || token.status === 'frozen') {
                 grouped[defId].remainingTokens++;
-                if (token.status === 'frozen') {
+                if (grouped[defId].status !== 'frozen' && token.status === 'frozen') { // Only set to frozen if not already
                     grouped[defId].status = 'frozen';
                 }
+            } else if (token.status === 'debt') {
+                grouped[defId].remainingTokens--;
             } else if (token.status === 'pending_approval') {
                 grouped[defId].pendingTokens++;
                 // If the entire group is pending, we can mark the top status as pending
@@ -1579,6 +1584,30 @@ router.delete('/customers/:id/tokens/:tokenId', async (req, res) => {
     }
 });
 
+router.post('/customers/:id/tokens/debt', async (req, res) => {
+    try {
+        const { id } = req.params;
+        const { count, definitionId } = req.body;
+
+        const newTokens = [];
+        for (let i = 0; i < count; i++) {
+            const token = await prisma.token.create({
+                data: {
+                    customerId: id,
+                    definitionId: definitionId || null,
+                    status: 'debt',
+                    validDate: new Date() // Assign current date conceptually
+                }
+            });
+            newTokens.push(token);
+        }
+        res.json({ success: true, count, tokens: newTokens });
+    } catch (error) {
+        console.error('Debt token error:', error);
+        res.status(500).json({ error: 'Failed to create debt tokens' });
+    }
+});
+
 router.post('/customers/:id/tokens/freeze', async (req, res) => {
     try {
         const { id } = req.params;
@@ -1610,11 +1639,6 @@ router.post('/customers/:id/tokens/freeze', async (req, res) => {
             .map(t => t.registrationId) as number[];
 
         if (registrationIds.length > 0) {
-            // Delete registrations. 
-            // Note: If we delete registration, we should ensure token's registrationId is cleared (if not cascade).
-            // But strict relation might fail if foreign key constraint exists.
-            // Let's rely on Prisma or explicit update.
-
             // First clear token references to registrations
             await prisma.token.updateMany({
                 where: { id: { in: tokens.map(t => t.id) } },
@@ -1837,6 +1861,223 @@ router.delete('/orders/:id', async (req, res) => {
     } catch (error) {
         console.error("Delete Order Error:", error);
         res.status(500).json({ error: 'Failed to delete order' });
+    }
+});
+
+router.delete('/users/:id', async (req, res) => {
+    try {
+        const { id } = req.params;
+        const requestingUser = (req as any).user;
+
+        if (requestingUser.id === id) {
+            return res.status(400).json({ error: 'You cannot delete yourself' });
+        }
+
+        await prisma.user.delete({
+            where: { id }
+        });
+        res.json({ success: true });
+    } catch (error) {
+        console.error('Delete User Error:', error);
+        res.status(500).json({ error: 'Failed to delete user' });
+    }
+});
+
+
+// ----------------------------------------------------------------------
+// AI Admin Assistant Chatbot
+// ----------------------------------------------------------------------
+router.post('/admin-chat', async (req, res) => {
+    try {
+        const { message } = req.body;
+        if (!message) return res.status(400).json({ error: 'No message provided' });
+
+        const apiKey = process.env.GEMINI_API_KEY || process.env.OPENAI_API_KEY;
+        if (!apiKey) {
+            return res.json({
+                reply: "AI entegrasyonu için lütfen `.env` dosyasına `GEMINI_API_KEY` ekleyin."
+            });
+        }
+
+        const ai = new GoogleGenAI({ apiKey });
+
+        const systemInstruction = `
+You are a highly capable AI assistant for a CRM & Workshop booking platform called Modart, located in Turkey.
+You have access to a Prisma database containing Workshops, Customers, and Registrations.
+The user (an admin) will ask you a question in natural language (usually Turkish).
+
+Modart is an art and workshop studio. As an assistant, your goal is to help the admin manage the studio, find information about customers, check revenues, and answer general questions about the system or studio.
+
+Your task: output a JSON object describing the action to take. Return ONLY valid JSON, no markdown blocks.
+Available actions:
+1. "get_absentees": Find out who did not attend a particular workshop. 
+   Requires parameter: "workshopName"
+2. "get_revenue": Calculate total revenue for a given month or overall.
+   Requires parameter "month" (optional, format YYYY-MM)
+3. "get_user_tokens": Check how many active tokens/rights a user has.
+   Requires parameter: "userName"
+4. "get_all_workshops": List all upcoming or past workshops.
+   Requires parameter: "timeframe" (optional, "upcoming" or "past" or "all")
+5. "get_total_users": Calculate the total number of registered customers/users.
+   No parameters required.
+6. "get_analytics_summary": Get an overall summary of the database: total revenue, total orders, and active workshops.
+   No parameters required.
+7. "get_popular_workshops": List the topmost popular workshops by enrollment.
+   No parameters required.
+8. "get_average_spending": Calculate the average spending per registered customer.
+   No parameters required.
+9. "general_chat": Provide a conversational reply to general questions about Modart, greetings, or help requests.
+   Requires parameter: "reply" (Your Turkish response)
+
+If the user asks a general question about Modart, how to use the system, or just says hello, use the "general_chat" action and put your answer in the "reply" parameter.
+If the user asks about general analytics or database metrics, use the corresponding get_* actions.
+
+If you need a db action, format: {"action": "ACTION_NAME", "parameters": {...}}
+Example for "Kimler katılmadı 001 Test workshopuna": 
+{"action": "get_absentees", "parameters": {"workshopName": "001 Test"}}
+Example for "Modart nedir?": 
+{"action": "general_chat", "parameters": {"reply": "Modart, Türkiye'de bulunan bir sanat ve atölye stüdyosudur..."}}
+`;
+
+        const response = await ai.models.generateContent({
+            model: 'gemini-2.5-flash',
+            contents: message,
+            config: {
+                responseMimeType: "application/json",
+                systemInstruction: systemInstruction
+            }
+        });
+
+        const textOutput = response.text || "{}";
+        let parsed = { action: 'general_chat', parameters: { reply: "Üzgünüm, anlayamadım." } };
+        try {
+            parsed = JSON.parse(textOutput);
+        } catch (e) {
+            console.error("AI JSON Parse error:", textOutput);
+        }
+
+        const action = parsed.action;
+        const params = parsed.parameters || {};
+
+        if (action === 'get_absentees') {
+            const wName = params.workshopName;
+            if (!wName) return res.json({ reply: "Hangi atölye olduğunu anlayamadım." });
+
+            const workshops = await prisma.workshop.findMany({
+                where: { title: { contains: wName } },
+                include: { registrations: true } // registrations implicitly include customers if needed, or we query them specifically
+            });
+
+            if (workshops.length === 0) return res.json({ reply: `"${wName}" adlı bir atölye bulamadım.` });
+
+            // Just take the first match for simplicity
+            const targetWorkshop = workshops[0];
+            const absentees = await prisma.workshopRegistration.findMany({
+                where: { workshopId: targetWorkshop.id, attended: false }
+            });
+
+            if (absentees.length === 0) {
+                return res.json({ reply: `"${targetWorkshop.title}" atölyesine kaydolup da gelmeyen kimse yok (veya hiç kayıt yok).` });
+            }
+
+            const names = absentees.map(a => a.userName).join(', ');
+            return res.json({ reply: `"${targetWorkshop.title}" atölyesine katılmayanlar:\n${names}` });
+        }
+
+        if (action === 'get_user_tokens') {
+            const uName = params.userName;
+            const users = await prisma.customer.findMany({
+                where: { name: { contains: uName } },
+                include: { tokens: { where: { status: 'active' } } }
+            });
+
+            if (users.length === 0) return res.json({ reply: `"${uName}" adında bir müşteri bulamadım.` });
+
+            const u = users[0];
+            return res.json({ reply: `${u.name} adlı müşterinin şu an ${u.tokens.length} adet aktif hakkı bulunmaktadır.` });
+        }
+
+        if (action === 'get_all_workshops') {
+            const timeframe = params.timeframe || 'all';
+            const now = new Date();
+
+            let dateFilter = {};
+            if (timeframe === 'upcoming') {
+                dateFilter = { gte: now };
+            } else if (timeframe === 'past') {
+                dateFilter = { lt: now };
+            }
+
+            const workshopsList = await prisma.workshop.findMany({
+                where: Object.keys(dateFilter).length > 0 ? {
+                    startDate: dateFilter
+                } : {},
+                orderBy: { startDate: 'asc' },
+                take: 10
+            });
+
+            if (workshopsList.length === 0) return res.json({ reply: "Sistemde istenilen kritere uygun atölye bulunamadı." });
+
+            const wNames = workshopsList.map(w => {
+                const dateStr = w.startDate ? new Date(w.startDate).toLocaleDateString('tr-TR') : 'Tarihsiz';
+                return `- ${w.title} (${dateStr})`;
+            }).join('\n');
+            const prefix = timeframe === 'upcoming' ? "Gelecek" : timeframe === 'past' ? "Geçmiş" : "Mevcut";
+            return res.json({ reply: `İşte ${prefix} atölyeler:\n${wNames}` });
+        }
+
+        if (action === 'get_revenue') {
+            const orders = await prisma.order.findMany({
+                where: { status: 'tamamlandı' } // Assuming 'tamamlandı' means paid
+            });
+            const total = orders.reduce((sum, o) => sum + (o.paidTotal || 0), 0);
+            return res.json({ reply: `Şu ana kadarki toplam onaylanmış sipariş geliriniz: ₺${total}` });
+        }
+
+        if (action === 'get_total_users') {
+            const count = await prisma.customer.count();
+            return res.json({ reply: `Sistemde şu an toplam ${count} kayıtlı müşteri/kullanıcı bulunmaktadır.` });
+        }
+
+        if (action === 'get_analytics_summary') {
+            const userCount = await prisma.customer.count();
+            const orderCount = await prisma.order.count();
+            const activeWorkshops = await prisma.workshop.count({ where: { status: 'active' } });
+
+            const orders = await prisma.order.findMany({ where: { status: 'tamamlandı' } });
+            const totalRevenue = orders.reduce((sum, o) => sum + (o.paidTotal || 0), 0);
+
+            return res.json({ reply: `İşte Modart sisteminizin genel özeti:\n- Toplam Müşteri: ${userCount}\n- Toplam Sipariş: ${orderCount}\n- Toplam Gelir (Tamamlananlar): ₺${totalRevenue}\n- Aktif Atölye Sayısı: ${activeWorkshops}` });
+        }
+
+        if (action === 'get_popular_workshops') {
+            const popular = await prisma.workshop.findMany({
+                orderBy: { enrolled: 'desc' },
+                take: 3
+            });
+            if (popular.length === 0) return res.json({ reply: "Henüz popüler atölyeniz bulunmamaktadır." });
+
+            const wNames = popular.map(w => `- ${w.title} (${w.enrolled} kayıt)`).join('\n');
+            return res.json({ reply: `Sistemdeki en popüler/en çok kayıt alan atölyeleriniz:\n${wNames}` });
+        }
+
+        if (action === 'get_average_spending') {
+            const userCount = await prisma.customer.count();
+            if (userCount === 0) return res.json({ reply: "Sistemde hiç müşteri bulunmadığından ortalama hesaplanamıyor." });
+
+            const orders = await prisma.order.findMany({ where: { status: 'tamamlandı' } });
+            const totalRevenue = orders.reduce((sum, o) => sum + (o.paidTotal || 0), 0);
+
+            const average = (totalRevenue / userCount).toFixed(2);
+            return res.json({ reply: `Müşterilerinizin sistemdeki kişi başı ortalama harcaması: ₺${average}` });
+        }
+
+        // Default or general chat
+        return res.json({ reply: params.reply || "Nasıl yardımcı olabilirim?" });
+
+    } catch (error: any) {
+        console.error('Admin Chat Error:', error);
+        res.status(500).json({ error: 'Chatbot error', details: error.message });
     }
 });
 

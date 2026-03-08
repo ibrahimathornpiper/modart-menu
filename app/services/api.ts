@@ -380,6 +380,10 @@ export const customersAPI = {
         method: 'POST',
         body: JSON.stringify({ definitionId })
     }),
+    addDebtTokens: (id: string, count: number, definitionId: string) => apiFetch<{ success: boolean; count: number; tokens: any[] }>(`/api/customers/${id}/tokens/debt`, {
+        method: 'POST',
+        body: JSON.stringify({ count, definitionId })
+    }),
     // Purchase (Add Tokens)
     purchasePackage: (customerId: string, definitionId: string, packageCount: number = 1, tokenCount?: number, date?: string) => apiFetch<any>(`/api/workshop-definitions/${definitionId}/purchase`, {
         method: 'POST',

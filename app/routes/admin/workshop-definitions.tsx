@@ -117,6 +117,7 @@ export default function WorkshopTrackingCenterPage() {
     const [workshopSearchQuery, setWorkshopSearchQuery] = useState('');
     const [workshopStartDate, setWorkshopStartDate] = useState('');
     const [workshopEndDate, setWorkshopEndDate] = useState('');
+    const [packageDateFilter, setPackageDateFilter] = useState('');
     const [workshopTypeFilter, setWorkshopTypeFilter] = useState<string>('all');
     const [workshopStatusFilter, setWorkshopStatusFilter] = useState<'all' | 'active' | 'passive'>('all');
     const [workshopConditionFilter, setWorkshopConditionFilter] = useState<'all' | 'full' | 'available'>('all');
@@ -583,92 +584,264 @@ export default function WorkshopTrackingCenterPage() {
 
                 {activeTab === 'workshopList' && (
                     <div className="space-y-6">
-                        <div className="flex justify-between items-center">
-                            <div className="flex bg-gray-100 p-1 rounded-lg">
-                                <button onClick={() => setWorkshopCategoryTab('monthly')} className={`px-4 py-2 rounded-md text-sm font-bold ${workshopCategoryTab === 'monthly' ? 'bg-white shadow' : ''}`}>Aylık</button>
-                                <button onClick={() => setWorkshopCategoryTab('special')} className={`px-4 py-2 rounded-md text-sm font-bold ${workshopCategoryTab === 'special' ? 'bg-white shadow' : ''}`}>Özel</button>
+                        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+                            <div className="flex gap-4 items-center w-full sm:w-auto overflow-x-auto pb-2 sm:pb-0 scrollbar-none">
+                                <div className="flex items-center bg-white rounded-lg overflow-hidden border border-gray-200 h-10 shrink-0 min-w-[200px]">
+                                    <div className="px-3 text-gray-400 bg-gray-50 border-r border-gray-200 flex items-center h-full">
+                                        <HiOutlineMagnifyingGlass className="w-5 h-5" />
+                                    </div>
+                                    <input
+                                        type="text"
+                                        placeholder="Atölye Adı Ara..."
+                                        value={workshopSearchQuery}
+                                        onChange={(e) => setWorkshopSearchQuery(e.target.value)}
+                                        className="bg-white px-3 h-full text-sm font-medium text-gray-700 outline-none w-full"
+                                    />
+                                    {workshopSearchQuery && (
+                                        <button
+                                            onClick={() => setWorkshopSearchQuery('')}
+                                            className="px-3 text-gray-400 hover:text-red-500 transition-colors h-full flex items-center bg-white border-l border-gray-100"
+                                        >
+                                            <HiOutlineXMark className="w-4 h-4" />
+                                        </button>
+                                    )}
+                                </div>
+                                <div className="flex bg-gray-100 p-1 rounded-lg shrink-0">
+                                    <button onClick={() => setWorkshopCategoryTab('monthly')} className={`px-4 py-2 rounded-md text-sm font-bold ${workshopCategoryTab === 'monthly' ? 'bg-white shadow' : ''}`}>Aylık</button>
+                                    <button onClick={() => setWorkshopCategoryTab('special')} className={`px-4 py-2 rounded-md text-sm font-bold ${workshopCategoryTab === 'special' ? 'bg-white shadow' : ''}`}>Özel</button>
+                                </div>
+                                <div className="flex items-center bg-gray-100 rounded-lg overflow-hidden border border-gray-200 h-10 shrink-0">
+                                    <div className="px-3 text-gray-400 bg-gray-50 border-r border-gray-200 flex items-center h-full">
+                                        <HiOutlineCalendarDays className="w-5 h-5" />
+                                    </div>
+                                    <input
+                                        type="date"
+                                        value={workshopStartDate}
+                                        onChange={(e) => setWorkshopStartDate(e.target.value)}
+                                        className="bg-white px-3 h-full text-sm font-bold text-gray-700 outline-none w-[140px]"
+                                    />
+                                    {workshopStartDate && (
+                                        <button
+                                            onClick={() => setWorkshopStartDate('')}
+                                            className="px-3 text-gray-400 hover:text-red-500 transition-colors h-full flex items-center bg-white border-l border-gray-100"
+                                        >
+                                            <HiOutlineXMark className="w-4 h-4" />
+                                        </button>
+                                    )}
+                                </div>
+                                <label className="flex items-center gap-2 cursor-pointer bg-gray-100 px-3 py-2 shrink-0 rounded-lg border border-gray-200">
+                                    <input
+                                        type="checkbox"
+                                        className="rounded border-gray-300 text-brand-primary focus:ring-brand-primary"
+                                        checked={showPastWorkshops}
+                                        onChange={(e) => setShowPastWorkshops(e.target.checked)}
+                                    />
+                                    <span className="text-xs font-bold text-gray-700">Geçmişi Göster</span>
+                                </label>
                             </div>
-                            <button onClick={() => { setEditingWorkshop(null); setIsWorkshopModalOpen(true); }} className="px-4 py-2 bg-brand-primary text-white rounded-lg font-bold flex items-center gap-2"><HiOutlinePlus /> Atölye Ekle</button>
+                            <button onClick={() => { setEditingWorkshop(null); setIsWorkshopModalOpen(true); }} className="px-4 py-2 bg-brand-primary text-white rounded-lg font-bold flex items-center gap-2 shrink-0"><HiOutlinePlus /> Atölye Ekle</button>
                         </div>
 
-                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                            {workshops.filter(w => (workshopCategoryTab === 'special' ? w.type === 'special' : w.type !== 'special')).map(w => {
-                                const isFull = w.enrolled >= w.capacity;
-                                const isPast = new Date(`${w.date}T${w.time}`) < new Date();
+                        <div className="space-y-8">
+                            {(() => {
+                                const filteredWorkshops = workshops.filter(w => {
+                                    const matchCategory = workshopCategoryTab === 'special' ? w.type === 'special' : w.type !== 'special';
+                                    if (!matchCategory) return false;
+                                    if (workshopStartDate) {
+                                        const wDateStr = new Date(w.date).toLocaleDateString('en-CA');
+                                        if (wDateStr !== workshopStartDate) return false;
+                                    }
 
-                                return (
-                                    <div
-                                        key={w.id}
-                                        onClick={(e) => handleEditWorkshop(w, e, 'users')}
-                                        className="bg-white rounded-2xl border border-gray-100 shadow-sm hover:shadow-md transition-all cursor-pointer group flex flex-col p-5"
-                                    >
-                                        <div className="flex justify-between items-start mb-4">
-                                            <div className="flex flex-col">
-                                                <div className="text-[10px] font-black text-brand-primary uppercase tracking-widest bg-brand-primary/5 px-2 py-0.5 rounded-md self-start mb-2">
-                                                    {workshopCategoryTab === 'special' ? 'Özel Etkinlik' : 'Aylık Atölye'}
-                                                </div>
-                                                <h4 className="font-extrabold text-gray-900 leading-tight group-hover:text-brand-primary transition-colors">{w.title}</h4>
-                                            </div>
-                                            <div className="flex flex-col items-end gap-2">
-                                                {isPast ? (
-                                                    <span className="px-2 py-1 bg-gray-100 text-gray-500 text-[10px] font-black rounded-lg border border-gray-200 uppercase tracking-tighter">Tamamlandı</span>
-                                                ) : isFull ? (
-                                                    <span className="px-2 py-1 bg-red-50 text-red-600 text-[10px] font-black rounded-lg border border-red-100 uppercase tracking-tighter">Kontenjan Dolu</span>
-                                                ) : (
-                                                    <span className="px-2 py-1 bg-green-50 text-green-600 text-[10px] font-black rounded-lg border border-green-100 uppercase tracking-tighter">Yaklaşıyor</span>
-                                                )}
-                                            </div>
+                                    // Filter past workshops if toggle is off
+                                    const isPast = new Date(`${w.date}T${w.time}`).getTime() < new Date().getTime();
+                                    if (isPast && !showPastWorkshops) return false;
+
+                                    if (workshopSearchQuery) {
+                                        const query = workshopSearchQuery.toLowerCase();
+                                        if (!w.title.toLowerCase().includes(query)) return false;
+                                    }
+
+                                    return true;
+                                });
+
+                                const today = new Date();
+                                const currentMonthStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
+                                const nowTime = today.getTime();
+
+                                // Group by YYYY-MM
+                                const groups: Record<string, { id: string, label: string, workshops: typeof workshops }> = {};
+                                filteredWorkshops.forEach(w => {
+                                    const d = new Date(w.date);
+                                    const monthKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+                                    if (!groups[monthKey]) {
+                                        groups[monthKey] = {
+                                            id: monthKey,
+                                            label: d.toLocaleDateString('tr-TR', { month: 'long', year: 'numeric' }),
+                                            workshops: []
+                                        };
+                                    }
+                                    groups[monthKey].workshops.push(w);
+                                });
+
+                                // Sort the Month Groups
+                                const sortedGroups = Object.values(groups).sort((a, b) => {
+                                    const isAPastMonth = a.id < currentMonthStr;
+                                    const isBPastMonth = b.id < currentMonthStr;
+
+                                    if (!isAPastMonth && isBPastMonth) return -1; // Current/Future comes first
+                                    if (isAPastMonth && !isBPastMonth) return 1;
+
+                                    if (!isAPastMonth && !isBPastMonth) {
+                                        // Both Current/Future: ASC (March, April, May)
+                                        return a.id.localeCompare(b.id);
+                                    } else {
+                                        // Both Past: DESC (February, January, 2025)
+                                        return b.id.localeCompare(a.id);
+                                    }
+                                });
+
+                                // Sort workshops inside each group
+                                sortedGroups.forEach(group => {
+                                    group.workshops.sort((a, b) => {
+                                        const timeA = a.time || '00:00';
+                                        const timeB = b.time || '00:00';
+                                        let dateA = new Date(`${a.date}T${timeA}`).getTime();
+                                        let dateB = new Date(`${b.date}T${timeB}`).getTime();
+
+                                        if (isNaN(dateA)) dateA = new Date(a.date).getTime();
+                                        if (isNaN(dateB)) dateB = new Date(b.date).getTime();
+
+                                        const isAPast = dateA < nowTime;
+                                        const isBPast = dateB < nowTime;
+
+                                        if (isAPast && !isBPast) return 1;
+                                        if (!isAPast && isBPast) return -1;
+
+                                        if (!isAPast && !isBPast) {
+                                            return dateA - dateB; // ASC
+                                        } else {
+                                            return dateB - dateA; // DESC
+                                        }
+                                    });
+                                });
+
+                                return sortedGroups.map((group) => (
+                                    <div key={group.id} className="space-y-4">
+                                        <div className="flex items-center gap-4">
+                                            <h3 className="text-xl font-black text-gray-900">{group.label}</h3>
+                                            <div className="h-px bg-gray-200 flex-1"></div>
                                         </div>
+                                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                                            {group.workshops.map(w => {
+                                                const isFull = w.enrolled >= w.capacity;
+                                                const isPast = new Date(`${w.date}T${w.time}`) < new Date();
 
-                                        <div className="grid grid-cols-2 gap-4 mt-auto">
-                                            <div className="bg-gray-50 p-2.5 rounded-xl border border-gray-100/50">
-                                                <div className="text-[9px] font-bold text-gray-400 uppercase tracking-widest mb-1">Tarih & Saat</div>
-                                                <div className="text-xs font-black text-gray-700 flex flex-col">
-                                                    <span>{new Date(w.date).toLocaleDateString('tr-TR')}</span>
-                                                    <span className="text-brand-primary opacity-70">{w.time}</span>
-                                                </div>
-                                            </div>
-                                            <div className="bg-gray-50 p-2.5 rounded-xl border border-gray-100/50">
-                                                <div className="text-[9px] font-bold text-gray-400 uppercase tracking-widest mb-1">Katılım</div>
-                                                <div className="text-xs font-black text-gray-700">
-                                                    <span className={isFull ? 'text-red-500' : 'text-gray-900'}>{w.enrolled}</span>
-                                                    <span className="text-gray-400 mx-1">/</span>
-                                                    <span>{w.capacity}</span>
-                                                </div>
-                                                <div className="w-full bg-gray-200 h-1 rounded-full mt-1 overflow-hidden">
+                                                return (
                                                     <div
-                                                        className={`h-full rounded-full ${isFull ? 'bg-red-500' : 'bg-brand-primary'}`}
-                                                        style={{ width: `${Math.min(100, (w.enrolled / w.capacity) * 100)}%` }}
-                                                    ></div>
-                                                </div>
-                                            </div>
-                                        </div>
+                                                        key={w.id}
+                                                        onClick={(e) => handleEditWorkshop(w, e, 'users')}
+                                                        className="bg-white rounded-2xl border border-gray-100 shadow-sm hover:shadow-md transition-all cursor-pointer group flex flex-col p-5"
+                                                    >
+                                                        <div className="flex justify-between items-start mb-4">
+                                                            <div className="flex flex-col">
+                                                                <div className="text-[10px] font-black text-brand-primary uppercase tracking-widest bg-brand-primary/5 px-2 py-0.5 rounded-md self-start mb-2">
+                                                                    {workshopCategoryTab === 'special' ? 'Özel Etkinlik' : 'Aylık Atölye'}
+                                                                </div>
+                                                                <h4 className="font-extrabold text-gray-900 leading-tight group-hover:text-brand-primary transition-colors">{w.title}</h4>
+                                                            </div>
+                                                            <div className="flex flex-col items-end gap-2">
+                                                                {isPast ? (
+                                                                    <span className="px-2 py-1 bg-gray-100 text-gray-500 text-[10px] font-black rounded-lg border border-gray-200 uppercase tracking-tighter">Tamamlandı</span>
+                                                                ) : isFull ? (
+                                                                    <span className="px-2 py-1 bg-red-50 text-red-600 text-[10px] font-black rounded-lg border border-red-100 uppercase tracking-tighter">Kontenjan Dolu</span>
+                                                                ) : (
+                                                                    <span className="px-2 py-1 bg-green-50 text-green-600 text-[10px] font-black rounded-lg border border-green-100 uppercase tracking-tighter">Yaklaşıyor</span>
+                                                                )}
+                                                            </div>
+                                                        </div>
 
-                                        <div className="mt-4 pt-4 border-t border-gray-50 flex items-center justify-between">
-                                            <div className="text-sm font-black text-gray-900">₺{w.price}</div>
-                                            <div className="flex gap-1">
-                                                <button
-                                                    onClick={(e) => { e.stopPropagation(); handleDeleteWorkshop(w.id); }}
-                                                    className="p-2 text-gray-300 hover:text-red-600 hover:bg-red-50 rounded-xl transition-all"
-                                                >
-                                                    <HiOutlineTrash className="w-5 h-5" />
-                                                </button>
-                                            </div>
+                                                        <div className="grid grid-cols-2 gap-4 mt-auto">
+                                                            <div className="bg-gray-50 p-2.5 rounded-xl border border-gray-100/50">
+                                                                <div className="text-[9px] font-bold text-gray-400 uppercase tracking-widest mb-1">Tarih & Saat</div>
+                                                                <div className="text-xs font-black text-gray-700 flex flex-col">
+                                                                    <span>{new Date(w.date).toLocaleDateString('tr-TR')}</span>
+                                                                    <span className="text-brand-primary opacity-70">{w.time}</span>
+                                                                </div>
+                                                            </div>
+                                                            <div className="bg-gray-50 p-2.5 rounded-xl border border-gray-100/50">
+                                                                <div className="text-[9px] font-bold text-gray-400 uppercase tracking-widest mb-1">Katılım</div>
+                                                                <div className="text-xs font-black text-gray-700">
+                                                                    <span className={isFull ? 'text-red-500' : 'text-gray-900'}>{w.enrolled}</span>
+                                                                    <span className="text-gray-400 mx-1">/</span>
+                                                                    <span>{w.capacity}</span>
+                                                                </div>
+                                                                <div className="w-full bg-gray-200 h-1 rounded-full mt-1 overflow-hidden">
+                                                                    <div
+                                                                        className={`h-full rounded-full ${isFull ? 'bg-red-500' : 'bg-brand-primary'}`}
+                                                                        style={{ width: `${Math.min(100, (w.enrolled / w.capacity) * 100)}%` }}
+                                                                    ></div>
+                                                                </div>
+                                                            </div>
+                                                        </div>
+
+                                                        <div className="mt-4 pt-4 border-t border-gray-50 flex items-center justify-between">
+                                                            <div className="text-sm font-black text-gray-900">₺{w.price}</div>
+                                                            <div className="flex gap-1">
+                                                                <button
+                                                                    onClick={(e) => { e.stopPropagation(); handleDeleteWorkshop(w.id); }}
+                                                                    className="p-2 text-gray-300 hover:text-red-600 hover:bg-red-50 rounded-xl transition-all"
+                                                                >
+                                                                    <HiOutlineTrash className="w-5 h-5" />
+                                                                </button>
+                                                            </div>
+                                                        </div>
+                                                    </div>
+                                                );
+                                            })}
                                         </div>
                                     </div>
-                                );
-                            })}
+                                ));
+                            })()}
                         </div>
                     </div>
                 )}
 
                 {activeTab === 'packages' && (
                     <div className="space-y-6">
-                        <div className="flex justify-end">
-                            <button onClick={() => handleOpenModal()} className="px-6 py-2 bg-brand-primary text-white rounded-lg font-bold flex items-center gap-2"><HiOutlinePlus /> Yeni Paket</button>
+                        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+                            <div className="flex items-center bg-gray-100 rounded-lg overflow-hidden border border-gray-200 h-10 shrink-0">
+                                <div className="px-3 text-gray-400 bg-gray-50 border-r border-gray-200 flex items-center h-full">
+                                    <HiOutlineCalendarDays className="w-5 h-5" />
+                                </div>
+                                <input
+                                    type="date"
+                                    value={packageDateFilter}
+                                    onChange={(e) => setPackageDateFilter(e.target.value)}
+                                    className="bg-white px-3 h-full text-sm font-bold text-gray-700 outline-none w-[140px]"
+                                />
+                                {packageDateFilter && (
+                                    <button
+                                        onClick={() => setPackageDateFilter('')}
+                                        className="px-3 text-gray-400 hover:text-red-500 transition-colors h-full flex items-center bg-white border-l border-gray-100"
+                                    >
+                                        <HiOutlineXMark className="w-4 h-4" />
+                                    </button>
+                                )}
+                            </div>
+                            <button onClick={() => handleOpenModal()} className="px-6 py-2 bg-brand-primary text-white rounded-lg font-bold flex items-center gap-2 shrink-0"><HiOutlinePlus /> Yeni Paket</button>
                         </div>
                         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                            {definitions.map(def => (
+                            {definitions.filter(def => {
+                                if (packageDateFilter) {
+                                    const createdStr = def.createdAt ? new Date(def.createdAt).toLocaleDateString('en-CA') : '';
+                                    if (createdStr === packageDateFilter) return true;
+                                    if (def.schedules && def.schedules.length > 0) {
+                                        return def.schedules.some((s: any) => s.date && new Date(s.date).toLocaleDateString('en-CA') === packageDateFilter);
+                                    }
+                                    return false;
+                                }
+                                return true;
+                            }).map(def => (
                                 <div
                                     key={def.id}
                                     className="bg-white rounded-2xl border border-gray-100 shadow-sm hover:shadow-md transition-all group flex flex-col p-5"
@@ -841,7 +1014,6 @@ export default function WorkshopTrackingCenterPage() {
                                         <div className="space-y-1.5 relative">
                                             <div className="flex items-center justify-between mb-1 px-1">
                                                 <label className="text-[10px] font-black text-gray-400 uppercase tracking-widest">Hızlı Katılımcı Kaydı</label>
-                                                <div className="text-[10px] font-black text-brand-primary bg-brand-primary/5 px-2 py-0.5 rounded uppercase tracking-tighter">Bakiye Gerekli</div>
                                             </div>
                                             <div className="relative">
                                                 <input
@@ -864,17 +1036,14 @@ export default function WorkshopTrackingCenterPage() {
                                                                     key={c.id}
                                                                     type="button"
                                                                     onClick={async () => {
-                                                                        if (!hasRights) {
-                                                                            showAlert('Hak tanımlayın.', 'warning');
-                                                                            return;
-                                                                        }
                                                                         try {
-                                                                            // Register with token check override false (uses balance)
+                                                                            // Register with token check override true 
                                                                             await workshopsAPI.register(editingWorkshop.id, {
                                                                                 customerId: c.id,
                                                                                 userName: c.name,
                                                                                 guestCount: 1,
-                                                                                guestNames: []
+                                                                                guestNames: [],
+                                                                                overrideTokenCheck: true
                                                                             });
                                                                             showToast(`${c.name} kaydedildi`, 'success');
                                                                             setCustomerSearchQuery('');
@@ -888,11 +1057,11 @@ export default function WorkshopTrackingCenterPage() {
                                                                 >
                                                                     <div className="flex flex-col">
                                                                         <span className="text-xs font-black text-gray-900 group-hover:text-brand-primary">{c.name}</span>
-                                                                        <span className={`text-[9px] font-bold ${hasRights ? 'text-brand-primary' : 'text-red-500'}`}>
-                                                                            {hasRights ? `${c.remainingTokens} Atölye Hakkı Mevcut` : 'Hakkı Yok / Hak Tanımlayın'}
+                                                                        <span className={`text-[9px] font-bold ${hasRights ? 'text-brand-primary' : 'text-gray-400'}`}>
+                                                                            {hasRights ? `${c.remainingTokens} Atölye Hakkı Mevcut` : 'Bakiye Yok - Kayıt Yapılabilir'}
                                                                         </span>
                                                                     </div>
-                                                                    <HiOutlineUserPlus className={`w-4 h-4 ${hasRights ? 'text-brand-primary opacity-40 group-hover:opacity-100' : 'text-gray-200'}`} />
+                                                                    <HiOutlineUserPlus className="w-4 h-4 text-brand-primary opacity-40 group-hover:opacity-100" />
                                                                 </button>
                                                             );
                                                         })
