@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router';
 import {
     HiOutlineMagnifyingGlass,
@@ -25,14 +25,40 @@ export default function InventoryPage() {
     const [loading, setLoading] = useState(true);
     const [editingStock, setEditingStock] = useState<Stock | null>(null);
 
+    const [isUploading, setIsUploading] = useState(false);
+    const fileInputRef = useRef<HTMLInputElement>(null);
+
     const [newItem, setNewItem] = useState({
         name: '',
-        group: 'Kafe Ürünleri',
+        group: '',
+        section: 'Kafe',
         unit: 'Adet',
         stock: '',
         minStock: '',
-        price: ''
+        price: '',
+        subType: 'Katı',
+        buyingPrice: '',
+        buyingDate: new Date().toISOString().split('T')[0]
     });
+
+    const handleBulkUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+
+        setIsUploading(true);
+        try {
+            const result = await stocksAPI.uploadBulk(file);
+            showToast(`${result.count} ürün başarıyla içe aktarıldı.`, 'success');
+            await loadStocks();
+        } catch (error) {
+            showToast(`Yükleme hatası: ${(error as Error).message}`, 'error');
+        } finally {
+            setIsUploading(false);
+            if (fileInputRef.current) {
+                fileInputRef.current.value = '';
+            }
+        }
+    };
 
     useEffect(() => {
         loadStocks();
@@ -55,16 +81,31 @@ export default function InventoryPage() {
             await stocksAPI.create({
                 name: newItem.name,
                 group: newItem.group,
+                section: newItem.section,
                 unit: newItem.unit,
                 stock: parseInt(newItem.stock) || 0,
                 minStock: parseInt(newItem.minStock) || 0,
                 price: parseFloat(newItem.price) || 0,
                 lastRestocked: new Date().toISOString(),
-                autoDeduct: true
+                autoDeduct: true,
+                subType: newItem.section === 'Kafe' ? newItem.subType : null,
+                buyingPrice: parseFloat(newItem.buyingPrice) || 0,
+                buyingDate: newItem.buyingDate
             });
             await loadStocks();
             setIsAddModalOpen(false);
-            setNewItem({ name: '', group: 'Kafe Ürünleri', unit: 'Adet', stock: '', minStock: '', price: '' });
+            setNewItem({
+                name: '',
+                group: '',
+                section: activeTab === 'Tümü' ? 'Kafe' : activeTab,
+                unit: 'Adet',
+                stock: '',
+                minStock: '',
+                price: '',
+                subType: 'Katı',
+                buyingPrice: '',
+                buyingDate: new Date().toISOString().split('T')[0]
+            });
             showToast('Ürün başarıyla eklendi', 'success');
         } catch (error) {
             showToast('Ürün eklenemedi: ' + (error as Error).message, 'error');
@@ -76,17 +117,16 @@ export default function InventoryPage() {
         if (!editingStock) return;
 
         try {
-            await stocksAPI.update(editingStock.id, {
-                name: editingStock.name,
-                group: editingStock.group,
-                unit: editingStock.unit,
-                stock: typeof editingStock.stock === 'string' ? parseFloat(editingStock.stock) || 0 : editingStock.stock,
-                minStock: typeof editingStock.minStock === 'string' ? parseFloat(editingStock.minStock) || 0 : editingStock.minStock,
-                price: editingStock.price
+            // eslint-disable-next-line @typescript-eslint/no-unused-vars
+            const { id, ...updateData } = editingStock;
+            await stocksAPI.update(id, {
+                ...updateData,
+                stock: typeof updateData.stock === 'string' ? parseFloat(updateData.stock) || 0 : updateData.stock,
+                minStock: typeof updateData.minStock === 'string' ? parseFloat(updateData.minStock) || 0 : updateData.minStock,
             });
             await loadStocks();
             setEditingStock(null);
-            showToast('Ürün başarıyla güncellendi', 'success');
+            showToast(`Ürün başarıyla güncellendi (Bölüm: ${editingStock.section})`, 'success');
         } catch (error) {
             showToast('Ürün güncellenemedi: ' + (error as Error).message, 'error');
         }
@@ -107,12 +147,29 @@ export default function InventoryPage() {
         );
     };
 
-    const groups = ['Tümü', ...Array.from(new Set(stocks.map(s => s.group)))];
-    const tabs = groups.length > 1 ? groups : ['Tümü', 'Şurub & Tatlandırıcılar', 'Kahve Çekirdekleri', 'Ekipman', 'Atölye Kitleri', 'Kafe Ürünleri'];
+    const handleMoveItem = async (item: Stock, targetSection: string) => {
+        try {
+            await stocksAPI.update(item.id, {
+                section: targetSection
+            });
+            await loadStocks();
+            showToast(`Ürün '${targetSection}' bölümüne taşındı`, 'success');
+        } catch (error) {
+            showToast('Taşıma işlemi başarısız: ' + (error as Error).message, 'error');
+        }
+    };
+
+    const tabs = ['Tümü', 'Kafe', 'Atölye', 'Urunler'];
+    const sections = ['Kafe', 'Atölye', 'Urunler'];
 
     const filteredItems = stocks.filter(item => {
-        const matchesTab = activeTab === 'Tümü' || item.group === activeTab;
-        const matchesSearch = item.name.toLowerCase().includes(searchQuery.toLowerCase());
+        const matchesTab = activeTab === 'Tümü' || item.section === activeTab;
+        const searchLower = searchQuery.toLowerCase();
+        const matchesSearch =
+            item.name.toLowerCase().includes(searchLower) ||
+            item.group.toLowerCase().includes(searchLower) ||
+            item.section.toLowerCase().includes(searchLower) ||
+            (item.subType?.toLowerCase().includes(searchLower));
         return matchesTab && matchesSearch;
     });
 
@@ -133,7 +190,7 @@ export default function InventoryPage() {
         { label: 'TOPLAM ÜRÜN', value: totalProducts.toString(), trend: 'up' },
         { label: 'DÜŞÜK STOK UYARILARI', value: lowStockAlerts.toString(), trend: 'down', alert: lowStockAlerts > 0 },
         { label: 'ENVANTER DEĞERİ', value: `₺${totalValue.toLocaleString()}`, trend: 'up' },
-        { label: 'GRUPLAR', value: (groups.length - 1).toString(), trend: 'neutral' },
+        { label: 'BÖLÜMLER', value: sections.length.toString(), trend: 'neutral' },
     ];
 
     const getTimeDiff = (dateStr: string) => {
@@ -192,11 +249,36 @@ export default function InventoryPage() {
                     </div>
 
                     <button
-                        onClick={() => setIsAddModalOpen(true)}
+                        onClick={() => {
+                            setNewItem(prev => ({ ...prev, section: activeTab === 'Tümü' ? 'Kafe' : activeTab }));
+                            setIsAddModalOpen(true);
+                        }}
                         className="px-4 py-2 bg-brand-primary text-white rounded-lg text-sm font-bold hover:bg-brand-primary/90 transition-colors shadow-lg shadow-brand-primary/20 flex items-center gap-2 whitespace-nowrap"
                     >
                         <HiOutlinePlus className="w-4.5 h-4.5" />
                         <span>Ürün Ekle</span>
+                    </button>
+
+                    <input
+                        type="file"
+                        accept=".csv, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/vnd.ms-excel"
+                        className="hidden"
+                        ref={fileInputRef}
+                        onChange={handleBulkUpload}
+                    />
+                    <button
+                        onClick={() => fileInputRef.current?.click()}
+                        disabled={isUploading}
+                        className={`px-4 py-2 border border-brand-primary text-brand-primary rounded-lg text-sm font-bold hover:bg-brand-primary/10 transition-colors shadow-sm flex items-center gap-2 whitespace-nowrap ${isUploading ? 'opacity-50 cursor-not-allowed' : ''}`}
+                    >
+                        {isUploading ? (
+                            <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-brand-primary"></div>
+                        ) : (
+                            <svg className="w-4.5 h-4.5" fill="none" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" viewBox="0 0 24 24" stroke="currentColor">
+                                <path d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"></path>
+                            </svg>
+                        )}
+                        <span>{isUploading ? 'Yükleniyor...' : 'Toplu Yükle (Excel/CSV)'}</span>
                     </button>
                 </div>
             </div>
@@ -210,7 +292,8 @@ export default function InventoryPage() {
                             <th className="px-6 py-4 font-semibold">GRUP</th>
                             <th className="px-6 py-4 font-semibold">MEVCUT STOK</th>
                             <th className="px-6 py-4 font-semibold">MİN. STOK</th>
-                            <th className="px-6 py-4 font-semibold">FİYAT</th>
+                            <th className="px-6 py-4 font-semibold">ALIŞ / SATIŞ FİYATI</th>
+                            <th className="px-6 py-4 font-semibold">TARİH</th>
                             <th className="px-6 py-4 font-semibold">SON GÜNCELLEME</th>
                             <th className="px-6 py-4 font-semibold text-right">İŞLEMLER</th>
                         </tr>
@@ -229,8 +312,13 @@ export default function InventoryPage() {
                                         </div>
                                     </div>
                                 </td>
-                                <td className="px-6 py-4 text-gray-600">
-                                    {item.group}
+                                <td className="px-6 py-4">
+                                    <div className="flex flex-col">
+                                        <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-bold bg-brand-primary/10 text-brand-primary mb-1 w-fit">
+                                            {item.section} {item.section === 'Kafe' && item.subType && `• ${item.subType}`}
+                                        </span>
+                                        <div className="text-gray-600 text-xs font-semibold">{item.group}</div>
+                                    </div>
                                 </td>
                                 <td className="px-6 py-4">
                                     <div className="flex items-center gap-3">
@@ -246,14 +334,38 @@ export default function InventoryPage() {
                                 <td className="px-6 py-4 text-gray-500 font-medium">
                                     {item.minStock} {item.unit}
                                 </td>
+                                <td className="px-6 py-4">
+                                    <div className="flex flex-col">
+                                        <div className="text-gray-900 font-bold">₺{(item.price || 0).toFixed(2)}</div>
+                                        <div className="text-xs text-gray-500">Alış: ₺{(item.buyingPrice || 0).toFixed(2)}</div>
+                                    </div>
+                                </td>
                                 <td className="px-6 py-4 text-gray-500 font-medium">
-                                    ₺{(item.price || 0).toFixed(2)}
+                                    {item.buyingDate || '-'}
                                 </td>
                                 <td className="px-6 py-4 text-gray-500">
                                     {getTimeDiff(item.lastRestocked)}
                                 </td>
                                 <td className="px-6 py-4 text-right">
                                     <div className="flex items-center justify-end gap-2">
+                                        <div className="relative group/move inline-block">
+                                            <button className="p-1 hover:bg-gray-100 rounded text-gray-500 hover:text-brand-primary" title="Taşı">
+                                                <HiOutlineAdjustmentsHorizontal className="w-4 h-4" />
+                                            </button>
+                                            <div className="absolute right-0 top-full hidden group-hover/move:block z-20 pt-2 animate-in fade-in slide-in-from-top-1">
+                                                <div className="bg-white border border-gray-100 shadow-xl rounded-lg min-w-[120px] overflow-hidden">
+                                                    {sections.filter(s => s !== item.section).map(targetSection => (
+                                                        <button
+                                                            key={targetSection}
+                                                            onClick={() => handleMoveItem(item, targetSection)}
+                                                            className="w-full text-left px-4 py-2 text-xs font-semibold hover:bg-gray-50 text-gray-700 transition-colors"
+                                                        >
+                                                            {targetSection}'ye Taşı
+                                                        </button>
+                                                    ))}
+                                                </div>
+                                            </div>
+                                        </div>
                                         <button
                                             onClick={() => setEditingStock(item)}
                                             className="p-1 hover:bg-gray-100 rounded text-gray-500 hover:text-blue-600"
@@ -271,7 +383,7 @@ export default function InventoryPage() {
                             </tr>
                         )) : (
                             <tr>
-                                <td colSpan={6} className="px-6 py-12 text-center text-gray-500">
+                                <td colSpan={7} className="px-6 py-12 text-center text-gray-500">
                                     {stocks.length === 0 ? 'Henüz envanter ürünü yok' : 'Arama kriterlerinize uygun ürün bulunamadı'}
                                 </td>
                             </tr>
@@ -308,34 +420,72 @@ export default function InventoryPage() {
 
                             <div className="grid grid-cols-2 gap-4">
                                 <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-1">GRUP</label>
+                                    <label className="block text-sm font-medium text-gray-700 mb-1">BÖLÜM</label>
                                     <select
                                         className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-primary/50"
-                                        value={newItem.group}
-                                        onChange={e => setNewItem({ ...newItem, group: e.target.value })}
+                                        value={newItem.section}
+                                        onChange={e => setNewItem({ ...newItem, section: e.target.value })}
                                     >
-                                        <option value="Kafe Ürünleri">Kafe Ürünleri</option>
-                                        <option value="Ekipman">Ekipman</option>
-                                        <option value="Atölye Kitleri">Atölye Kitleri</option>
-                                        <option value="Şurub & Tatlandırıcılar">Şurub & Tatlandırıcılar</option>
-                                        <option value="Kahve Çekirdekleri">Kahve Çekirdekleri</option>
+                                        <option value="Kafe">Kafe</option>
+                                        <option value="Atölye">Atölye</option>
+                                        <option value="Urunler">Urunler</option>
                                     </select>
                                 </div>
                                 <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-1">BİRİM</label>
-                                    <select
+                                    <label className="block text-sm font-medium text-gray-700 mb-1">GRUP (CSV)</label>
+                                    <input
+                                        type="text"
                                         className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-primary/50"
-                                        value={newItem.unit}
-                                        onChange={e => setNewItem({ ...newItem, unit: e.target.value })}
-                                    >
-                                        <option value="Adet">Adet</option>
-                                        <option value="Kg">Kg</option>
-                                        <option value="Gr">Gr</option>
-                                        <option value="Lt">Lt</option>
-                                        <option value="Paket">Paket</option>
-                                    </select>
+                                        value={newItem.group}
+                                        onChange={e => setNewItem({ ...newItem, group: e.target.value })}
+                                        placeholder="Örn: Kahveler"
+                                    />
                                 </div>
                             </div>
+
+                            <div className="grid grid-cols-2 gap-4">
+                                <label className="block text-sm font-medium text-gray-700 mb-1">BİRİM</label>
+                                <select
+                                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-primary/50"
+                                    value={newItem.unit}
+                                    onChange={e => setNewItem({ ...newItem, unit: e.target.value })}
+                                >
+                                    <option value="Adet">Adet</option>
+                                    <option value="Kg">Kg</option>
+                                    <option value="Gr">Gr</option>
+                                    <option value="Lt">Lt</option>
+                                    <option value="Paket">Paket</option>
+                                </select>
+                            </div>
+                            {newItem.section === 'Kafe' && (
+                                <div className="grid grid-cols-2 gap-4">
+                                    <label className="block text-sm font-medium text-gray-700 mb-1">ÜRÜN TİPİ</label>
+                                    <div className="flex gap-4 items-center h-10">
+                                        <label className="flex items-center gap-2 cursor-pointer">
+                                            <input
+                                                type="radio"
+                                                name="subType"
+                                                value="Katı"
+                                                checked={newItem.subType === 'Katı'}
+                                                onChange={e => setNewItem({ ...newItem, subType: e.target.value })}
+                                                className="w-4 h-4 text-brand-primary border-gray-300 focus:ring-brand-primary"
+                                            />
+                                            <span className="text-sm font-semibold text-gray-700">Katı</span>
+                                        </label>
+                                        <label className="flex items-center gap-2 cursor-pointer">
+                                            <input
+                                                type="radio"
+                                                name="subType"
+                                                value="Sıvı"
+                                                checked={newItem.subType === 'Sıvı'}
+                                                onChange={e => setNewItem({ ...newItem, subType: e.target.value })}
+                                                className="w-4 h-4 text-brand-primary border-gray-300 focus:ring-brand-primary"
+                                            />
+                                            <span className="text-sm font-semibold text-gray-700">Sıvı</span>
+                                        </label>
+                                    </div>
+                                </div>
+                            )}
 
                             <div className="grid grid-cols-2 gap-4">
                                 <div>
@@ -360,15 +510,37 @@ export default function InventoryPage() {
                                 </div>
                             </div>
 
+                            <div className="grid grid-cols-2 gap-4">
+                                <div>
+                                    <label className="block text-sm font-medium text-gray-700 mb-1">ALIŞ FİYATI (₺)</label>
+                                    <input
+                                        type="number"
+                                        step="0.01"
+                                        className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-primary/50"
+                                        value={newItem.buyingPrice}
+                                        onChange={e => setNewItem({ ...newItem, buyingPrice: e.target.value })}
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-sm font-medium text-gray-700 mb-1">SATIŞ FİYATI (₺)</label>
+                                    <input
+                                        type="number"
+                                        step="0.01"
+                                        required
+                                        className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-primary/50"
+                                        value={newItem.price}
+                                        onChange={e => setNewItem({ ...newItem, price: e.target.value })}
+                                    />
+                                </div>
+                            </div>
+
                             <div>
-                                <label className="block text-sm font-medium text-gray-700 mb-1">BİRİM FİYAT (₺)</label>
+                                <label className="block text-sm font-medium text-gray-700 mb-1">ALIM TARİHİ</label>
                                 <input
-                                    type="number"
-                                    step="0.01"
-                                    required
+                                    type="date"
                                     className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-primary/50"
-                                    value={newItem.price}
-                                    onChange={e => setNewItem({ ...newItem, price: e.target.value })}
+                                    value={newItem.buyingDate}
+                                    onChange={e => setNewItem({ ...newItem, buyingDate: e.target.value })}
                                 />
                             </div>
 
@@ -411,6 +583,59 @@ export default function InventoryPage() {
 
                             <div className="grid grid-cols-2 gap-4">
                                 <div>
+                                    <label className="block text-sm font-medium text-gray-700 mb-1">BÖLÜM</label>
+                                    <select
+                                        className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-primary/50"
+                                        value={editingStock.section}
+                                        onChange={e => setEditingStock({ ...editingStock, section: e.target.value, subType: e.target.value === 'Kafe' ? (editingStock.subType || 'Katı') : null })}
+                                    >
+                                        <option value="Kafe">Kafe</option>
+                                        <option value="Atölye">Atölye</option>
+                                        <option value="Urunler">Urunler</option>
+                                    </select>
+                                </div>
+                                {editingStock.section === 'Kafe' && (
+                                    <div>
+                                        <label className="block text-sm font-medium text-gray-700 mb-1">ÜRÜN TİPİ</label>
+                                        <div className="flex gap-4 items-center h-10">
+                                            <label className="flex items-center gap-2 cursor-pointer">
+                                                <input
+                                                    type="radio"
+                                                    name="editSubType"
+                                                    value="Katı"
+                                                    checked={editingStock.subType === 'Katı'}
+                                                    onChange={e => setEditingStock({ ...editingStock, subType: e.target.value })}
+                                                    className="w-4 h-4 text-brand-primary border-gray-300 focus:ring-brand-primary"
+                                                />
+                                                <span className="text-sm font-semibold text-gray-700">Katı</span>
+                                            </label>
+                                            <label className="flex items-center gap-2 cursor-pointer">
+                                                <input
+                                                    type="radio"
+                                                    name="editSubType"
+                                                    value="Sıvı"
+                                                    checked={editingStock.subType === 'Sıvı'}
+                                                    onChange={e => setEditingStock({ ...editingStock, subType: e.target.value })}
+                                                    className="w-4 h-4 text-brand-primary border-gray-300 focus:ring-brand-primary"
+                                                />
+                                                <span className="text-sm font-semibold text-gray-700">Sıvı</span>
+                                            </label>
+                                        </div>
+                                    </div>
+                                )}
+                                <div>
+                                    <label className="block text-sm font-medium text-gray-700 mb-1">GRUP (CSV)</label>
+                                    <input
+                                        type="text"
+                                        className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-primary/50"
+                                        value={editingStock.group}
+                                        onChange={e => setEditingStock({ ...editingStock, group: e.target.value })}
+                                    />
+                                </div>
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-4">
+                                <div>
                                     <label className="block text-sm font-medium text-gray-700 mb-1">MEVCUT STOK</label>
                                     <input
                                         type="number"
@@ -432,15 +657,37 @@ export default function InventoryPage() {
                                 </div>
                             </div>
 
+                            <div className="grid grid-cols-2 gap-4">
+                                <div>
+                                    <label className="block text-sm font-medium text-gray-700 mb-1">ALIŞ FİYATI (₺)</label>
+                                    <input
+                                        type="number"
+                                        step="0.01"
+                                        className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-primary/50"
+                                        value={editingStock.buyingPrice || 0}
+                                        onChange={e => setEditingStock({ ...editingStock, buyingPrice: parseFloat(e.target.value) })}
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-sm font-medium text-gray-700 mb-1">SATIŞ FİYATI (₺)</label>
+                                    <input
+                                        type="number"
+                                        step="0.01"
+                                        required
+                                        className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-primary/50"
+                                        value={editingStock.price || 0}
+                                        onChange={e => setEditingStock({ ...editingStock, price: parseFloat(e.target.value) })}
+                                    />
+                                </div>
+                            </div>
+
                             <div>
-                                <label className="block text-sm font-medium text-gray-700 mb-1">BİRİM FİYAT (₺)</label>
+                                <label className="block text-sm font-medium text-gray-700 mb-1">ALIM TARİHİ</label>
                                 <input
-                                    type="number"
-                                    step="0.01"
-                                    required
+                                    type="date"
                                     className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-primary/50"
-                                    value={editingStock.price || 0}
-                                    onChange={e => setEditingStock({ ...editingStock, price: parseFloat(e.target.value) })}
+                                    value={editingStock.buyingDate || ''}
+                                    onChange={e => setEditingStock({ ...editingStock, buyingDate: e.target.value })}
                                 />
                             </div>
 

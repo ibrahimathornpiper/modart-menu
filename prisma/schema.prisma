@@ -169,12 +169,15 @@ model Stock {
   id            String   @id @default(uuid())
   name          String
   group         String   @default("Cafe Items") // E-commerce, Workshop Kits, Cafe Items
+  section       String   @default("Kafe")      // Kafe, Workshop, Urunler
   stock         Float    @default(0)
   minStock      Float    @default(0)
   unit          String
   lastRestocked String
   autoDeduct    Boolean  @default(true)
-  price         Float    @default(0)
+  buyingPrice   Float    @default(0)
+  buyingDate    String?  // Purchase date
+  subType       String?  // Sıvı, Katı (primarily for Kafe)
 }
 
 model Campaign {

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { HiOutlineTrash, HiOutlineCalendarDays, HiOutlineArrowPath } from 'react-icons/hi2';
-import { ordersAPI, campaignsAPI, analyticsAPI, customersAPI, type Order, type Customer } from '../../services/api';
+import { ordersAPI, campaignsAPI, analyticsAPI, customersAPI, workshopsAPI, type Order, type Customer, type Workshop } from '../../services/api';
 
 type PeriodType = 'today' | 'week' | 'month' | '6months' | 'year' | 'all' | 'custom';
 
@@ -18,6 +18,7 @@ export default function AnalyticsPage() {
     const [orders, setOrders] = useState<Order[]>([]);
     const [campaigns, setCampaigns] = useState<any[]>([]);
     const [customers, setCustomers] = useState<any[]>([]);
+    const [workshops, setWorkshops] = useState<Workshop[]>([]);
     const [loading, setLoading] = useState(true);
     const [isResetting, setIsResetting] = useState(false);
     const [selectedPeriod, setSelectedPeriod] = useState<PeriodType>('month');
@@ -26,6 +27,12 @@ export default function AnalyticsPage() {
     const [visibleProducts, setVisibleProducts] = useState(5);
     const [visibleDiscounts, setVisibleDiscounts] = useState(5);
     const [visibleIkrams, setVisibleIkrams] = useState(5);
+    const [visibleWorkshops, setVisibleWorkshops] = useState(5);
+
+    // Popup states
+    const [selectedItem, setSelectedItem] = useState<{ type: 'product' | 'discount' | 'ikram' | 'workshop', title: string, id?: string } | null>(null);
+    const [popupData, setPopupData] = useState<any[]>([]);
+    const [isPopupLoading, setIsPopupLoading] = useState(false);
 
     useEffect(() => {
         loadData();
@@ -35,14 +42,16 @@ export default function AnalyticsPage() {
 
     const loadData = async () => {
         try {
-            const [ordersData, campaignsData, customersData] = await Promise.all([
+            const [ordersData, campaignsData, customersData, workshopsData] = await Promise.all([
                 ordersAPI.getAll(),
                 campaignsAPI.getAll().catch(() => []),
-                customersAPI.getAll().catch(() => [])
+                customersAPI.getAll().catch(() => []),
+                workshopsAPI.getAll().catch(() => [])
             ]);
             setOrders(ordersData);
             setCampaigns(campaignsData);
             setCustomers(customersData);
+            setWorkshops(workshopsData);
         } catch (error) {
             console.error('Failed to load analytics:', error);
         } finally {
@@ -262,7 +271,29 @@ export default function AnalyticsPage() {
             .map(([name, count]) => ({ name, count }))
             .sort((a, b) => b.count - a.count);
 
+        // 9. Calculate Top Workshops
+        let workshopStartDate = startDate;
+        let workshopEndDate = endDate;
+        if (selectedPeriod === 'all') {
+            workshopStartDate = new Date(0);
+            workshopEndDate = new Date('2099-01-01');
+        } else if (selectedPeriod !== 'custom') {
+            workshopEndDate = new Date();
+            workshopEndDate.setHours(23, 59, 59, 999);
+        }
+
+        const filteredWorkshops = workshops.filter(w => {
+            if (!w.date) return false;
+            const wDate = new Date(w.date);
+            return wDate >= workshopStartDate && wDate <= workshopEndDate;
+        });
+
+        const topWorkshops = [...filteredWorkshops]
+            .sort((a, b) => b.enrolled - a.enrolled)
+            .map((w, i) => ({ ...w, rank: i + 1 }));
+
         return {
+            filteredOrders,
             dailyStats,
             totalOrders,
             totalRevenue,
@@ -274,9 +305,63 @@ export default function AnalyticsPage() {
             complimentaryCount,
             acquisitionStats,
             topDiscountedProducts,
-            topIkramProducts
+            topIkramProducts,
+            topWorkshops
         };
-    }, [orders, selectedPeriod, customStartDate, customEndDate, customers]);
+    }, [orders, selectedPeriod, customStartDate, customEndDate, customers, workshops]);
+
+    const handleItemClick = async (type: 'product' | 'discount' | 'ikram' | 'workshop', item: any) => {
+        const title = item.name || item.title;
+        setSelectedItem({ type, title, id: item.id });
+        setIsPopupLoading(true);
+        setPopupData([]);
+
+        try {
+            if (type === 'workshop') {
+                const regs = await workshopsAPI.getRegistrations(item.id);
+                setPopupData(regs);
+            } else {
+                const results: any[] = [];
+                processedData.filteredOrders.forEach(order => {
+                    try {
+                        const itemsStr = order.paidItems && order.paidItems !== '[]' ? order.paidItems : (order.items || '[]');
+                        const orderItems = JSON.parse(itemsStr);
+
+                        orderItems.forEach((oi: any) => {
+                            const name = oi.name || 'Unknown';
+                            const cleanName = name.replace(' (İkram)', '').trim();
+                            const originalPrice = oi.originalPrice !== undefined ? oi.originalPrice : oi.price;
+
+                            let match = false;
+                            if (type === 'product' && cleanName === item.name) {
+                                match = true;
+                            } else if (type === 'discount' && cleanName === item.name && originalPrice > oi.price) {
+                                match = true;
+                            } else if (type === 'ikram' && cleanName === item.name && (oi.price === 0 || name.includes('(İkram)'))) {
+                                match = true;
+                            }
+
+                            if (match) {
+                                results.push({
+                                    id: order.id + '-' + Math.random(),
+                                    date: order.createdAt,
+                                    customerName: order.customerName || 'Bilinmiyor',
+                                    quantity: oi.quantity || 1,
+                                    price: oi.price,
+                                    originalPrice
+                                });
+                            }
+                        });
+                    } catch (e) { }
+                });
+                setPopupData(results.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()));
+            }
+        } catch (e) {
+            console.error(e);
+        } finally {
+            setIsPopupLoading(false);
+        }
+    };
 
     if (loading) {
         return (
@@ -628,7 +713,7 @@ export default function AnalyticsPage() {
             </div>
 
             {/* Top Lists Row */}
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
                 {/* Top Products */}
                 <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden flex flex-col">
                     <div className="p-5 border-b border-gray-100 flex items-center gap-3">
@@ -641,7 +726,7 @@ export default function AnalyticsPage() {
                         {processedData.topProducts.length > 0 ? (
                             <>
                                 {processedData.topProducts.slice(0, visibleProducts).map((product) => (
-                                    <div key={product.rank} className="flex items-center gap-3 p-3 hover:bg-gray-50 rounded-xl transition-colors">
+                                    <div key={product.rank} onClick={() => handleItemClick('product', product)} className="cursor-pointer flex items-center gap-3 p-3 hover:bg-gray-50 rounded-xl transition-colors">
                                         <div className="w-6 h-6 rounded-full bg-blue-100 text-blue-600 flex items-center justify-center text-xs font-bold leading-none shrink-0">
                                             {product.rank}
                                         </div>
@@ -684,7 +769,7 @@ export default function AnalyticsPage() {
                         {processedData.topDiscountedProducts.length > 0 ? (
                             <>
                                 {processedData.topDiscountedProducts.slice(0, visibleDiscounts).map((product) => (
-                                    <div key={product.rank} className="flex items-center gap-3 p-3 hover:bg-gray-50 rounded-xl transition-colors">
+                                    <div key={product.rank} onClick={() => handleItemClick('discount', product)} className="cursor-pointer flex items-center gap-3 p-3 hover:bg-gray-50 rounded-xl transition-colors">
                                         <div className="w-6 h-6 rounded-full bg-orange-100 text-orange-600 flex items-center justify-center text-xs font-bold leading-none shrink-0">
                                             {product.rank}
                                         </div>
@@ -728,7 +813,7 @@ export default function AnalyticsPage() {
                         {processedData.topIkramProducts.length > 0 ? (
                             <>
                                 {processedData.topIkramProducts.slice(0, visibleIkrams).map((product) => (
-                                    <div key={product.rank} className="flex items-center gap-3 p-3 hover:bg-gray-50 rounded-xl transition-colors">
+                                    <div key={product.rank} onClick={() => handleItemClick('ikram', product)} className="cursor-pointer flex items-center gap-3 p-3 hover:bg-gray-50 rounded-xl transition-colors">
                                         <div className="w-6 h-6 rounded-full bg-pink-100 text-pink-600 flex items-center justify-center text-xs font-bold leading-none shrink-0">
                                             {product.rank}
                                         </div>
@@ -759,7 +844,112 @@ export default function AnalyticsPage() {
                         )}
                     </div>
                 </div>
+
+                {/* Top Workshops */}
+                <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden flex flex-col">
+                    <div className="p-5 border-b border-gray-100 flex items-center gap-3">
+                        <div className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center text-lg">
+                            🎨
+                        </div>
+                        <h3 className="font-bold text-gray-800">En Çok Kayıt Olunan Workshoplar</h3>
+                    </div>
+                    <div className="p-2 flex-grow flex flex-col gap-1">
+                        {processedData.topWorkshops && processedData.topWorkshops.length > 0 ? (
+                            <>
+                                {processedData.topWorkshops.slice(0, visibleWorkshops).map((workshop) => (
+                                    <div key={workshop.rank} onClick={() => handleItemClick('workshop', workshop)} className="cursor-pointer flex items-center gap-3 p-3 hover:bg-gray-50 rounded-xl transition-colors">
+                                        <div className="w-6 h-6 rounded-full bg-indigo-100 text-indigo-600 flex items-center justify-center text-xs font-bold leading-none shrink-0">
+                                            {workshop.rank}
+                                        </div>
+                                        <div className="flex-1 min-w-0">
+                                            <div className="font-bold text-gray-900 truncate">{workshop.title}</div>
+                                            <div className="text-[10px] text-gray-500 font-bold uppercase tracking-wider mt-0.5">
+                                                {new Date(workshop.date).toLocaleDateString('tr-TR')}
+                                            </div>
+                                        </div>
+                                        <div className="border border-gray-100 shadow-sm rounded-lg px-2 py-1 bg-white text-center min-w-[2.5rem] ml-2">
+                                            <div className="font-bold text-gray-800 leading-tight">{workshop.enrolled}</div>
+                                            <div className="text-[9px] text-gray-400 uppercase tracking-widest">Kişi</div>
+                                        </div>
+                                    </div>
+                                ))}
+                                {processedData.topWorkshops.length > visibleWorkshops && (
+                                    <button
+                                        onClick={() => setVisibleWorkshops(prev => prev + 5)}
+                                        className="mt-2 w-full py-2 text-sm font-semibold text-indigo-600 bg-indigo-50 rounded-lg hover:bg-indigo-100 transition-colors"
+                                    >
+                                        Daha Fazla Göster
+                                    </button>
+                                )}
+                            </>
+                        ) : (
+                            <div className="flex-grow flex flex-col items-center justify-center p-6 text-gray-400">
+                                <span className="text-3xl mb-2 opacity-50">🎨</span>
+                                <span className="text-sm">Workshop verisi yok</span>
+                            </div>
+                        )}
+                    </div>
+                </div>
             </div>
+
+            {/* Popup Modal */}
+            {selectedItem && (
+                <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+                    <div className="bg-white rounded-2xl w-full max-w-lg max-h-[80vh] flex flex-col shadow-2xl overflow-hidden">
+                        <div className="p-4 border-b border-gray-100 flex items-center justify-between bg-gray-50">
+                            <div>
+                                <h3 className="font-bold text-gray-900">{selectedItem.title}</h3>
+                                <p className="text-xs text-gray-500 uppercase tracking-wider">
+                                    {selectedItem.type === 'workshop' ? 'KAYIT BİLGİLERİ' : 'SİPARİŞ DETAYLARI'}
+                                </p>
+                            </div>
+                            <button
+                                onClick={() => setSelectedItem(null)}
+                                className="w-8 h-8 flex items-center justify-center rounded-full hover:bg-gray-200 text-gray-500 transition-colors"
+                            >
+                                ✕
+                            </button>
+                        </div>
+                        <div className="p-4 flex-1 overflow-y-auto">
+                            {isPopupLoading ? (
+                                <div className="flex justify-center items-center py-10 text-gray-400">
+                                    <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-brand-primary"></div>
+                                </div>
+                            ) : popupData.length > 0 ? (
+                                <div className="space-y-3">
+                                    {popupData.map((data, idx) => (
+                                        <div key={idx} className="flex items-center justify-between p-3 bg-gray-50 border border-gray-100 rounded-xl">
+                                            <div>
+                                                <div className="font-bold text-gray-800 text-sm">
+                                                    {selectedItem.type === 'workshop' ? (data.userName || data.guestNames?.[0]) : data.customerName}
+                                                </div>
+                                                <div className="text-xs text-gray-500">
+                                                    {new Date(data.createdAt || data.date).toLocaleString('tr-TR', { dateStyle: 'medium', timeStyle: 'short' })}
+                                                </div>
+                                            </div>
+                                            <div className="text-right">
+                                                <div className="font-bold text-brand-primary text-sm">
+                                                    {selectedItem.type === 'workshop' ? `${data.guestCount} Kişi` : `${data.quantity} Adet`}
+                                                </div>
+                                                {selectedItem.type === 'discount' && data.originalPrice && data.price !== undefined && (
+                                                    <div className="text-[10px] text-orange-500 font-bold uppercase mt-0.5">
+                                                        İndirim: ₺{(data.originalPrice - data.price) * data.quantity}
+                                                    </div>
+                                                )}
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            ) : (
+                                <div className="flex flex-col justify-center items-center py-10 text-gray-400">
+                                    <span className="text-2xl mb-2 opacity-50">📭</span>
+                                    <span className="text-sm">Kayıt/Sipariş bulunamadı</span>
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                </div>
+            )}
         </div >
     );
 }

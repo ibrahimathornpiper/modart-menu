@@ -11,6 +11,7 @@ import { Strategy as FacebookStrategy } from 'passport-facebook';
 import { Strategy as InstagramStrategy } from 'passport-instagram';
 import Stripe from 'stripe';
 import { GoogleGenAI } from '@google/genai';
+import xlsx from 'xlsx';
 
 const router = express.Router();
 
@@ -414,6 +415,135 @@ router.delete('/campaigns/:id', async (req, res) => {
 
 
 // ============ STOCKS ============
+router.post('/stocks/bulk-upload', (req, res, next) => {
+    upload.single('file')(req, res, (err) => {
+        if (err) {
+            console.error('Multer upload error:', err);
+            return res.status(500).json({ error: 'Multer error', details: err.message || err.toString() });
+        }
+        next();
+    });
+}, async (req, res) => {
+    try {
+        console.log('Received bulk-upload request, file: ', req.file ? req.file.originalname : 'none');
+        if (!req.file) {
+            return res.status(400).json({ error: 'No file uploaded' });
+        }
+
+        // Parse the workbook
+        const workbook = xlsx.readFile(req.file.path);
+        const sheetName = workbook.SheetNames[0];
+        const sheet = workbook.Sheets[sheetName];
+
+        // Convert sheet to JSON array of arrays to handle the 2 header rows
+        const rows = xlsx.utils.sheet_to_json(sheet, { header: 1 }) as any[][];
+
+        if (rows.length < 2) {
+            return res.status(400).json({ error: 'File contains no valid English headers on the second row.' });
+        }
+
+        // The second row corresponds to the English keys
+        const keys = rows[1];
+        const dataRows = rows.slice(2);
+
+        // Convert to objects mapping English keys to row values
+        const parsedData = dataRows.map(rowArray => {
+            const obj: any = {};
+            keys.forEach((key: string, idx: number) => {
+                if (key) {
+                    obj[key.trim()] = rowArray[idx];
+                }
+            });
+            return obj;
+        });
+
+        // Filter valid parsed data and map to Prisma Stock model
+        const validStocks: any[] = [];
+
+        parsedData.forEach(item => {
+            // Mapping English headers from user's template to DB model
+            const name = item.label || item.variantName1 || item.stockCode;
+            if (!name) return; // Skip if basically no identifier
+
+            // Default safe numbers
+            const stock = parseFloat(item.stockAmount) || 0;
+            const price = parseFloat(item.price1) || 0;
+            const minStock = 0; // Or from a certain column if defined later
+            const unit = item.unit || 'Adet';
+
+            // Map legacy categories to new 3 sections
+            const csvGroup = (item.mainCategory || item.category || 'Kafe Ürünleri');
+            const rawCategory = csvGroup.toLowerCase();
+            let section = 'Kafe'; // Default
+            if (rawCategory.includes('atölye') || rawCategory.includes('workshop')) {
+                section = 'Atölye';
+            } else if (rawCategory.includes('ürün') || rawCategory.includes('ekipman')) {
+                section = 'Urunler';
+            } else if (rawCategory.includes('kafe')) {
+                section = 'Kafe';
+            }
+
+            validStocks.push({
+                name: String(name).trim(),
+                group: String(csvGroup).trim(),
+                section: section,
+                unit: String(unit).trim(),
+                stock: stock,
+                minStock: minStock,
+                price: price,
+                lastRestocked: new Date().toISOString(),
+                autoDeduct: true
+            });
+        });
+
+        if (validStocks.length === 0) {
+            return res.status(400).json({ error: 'No valid products found in the file to create.' });
+        }
+
+        // Insert or Update existing items based on their names
+        let createdCount = 0;
+        let updatedCount = 0;
+
+        for (const item of validStocks) {
+            const existingStock = await prisma.stock.findFirst({
+                where: { name: item.name }
+            });
+
+            if (existingStock) {
+                await prisma.stock.update({
+                    where: { id: existingStock.id },
+                    data: {
+                        group: item.group,
+                        section: item.section,
+                        unit: item.unit,
+                        stock: item.stock,
+                        minStock: item.minStock,
+                        price: item.price,
+                        lastRestocked: item.lastRestocked,
+                        autoDeduct: item.autoDeduct
+                    }
+                });
+                updatedCount++;
+            } else {
+                await prisma.stock.create({
+                    data: item
+                });
+                createdCount++;
+            }
+        }
+
+        // Try to remove temporary uploaded file
+        try {
+            fs.unlinkSync(req.file.path);
+        } catch (e) { }
+
+        res.json({ success: true, count: createdCount + updatedCount, message: `${createdCount} products imported, ${updatedCount} products updated.` });
+    } catch (error) {
+        console.error('Bulk upload error:', error);
+        res.status(500).json({ error: 'Failed to process bulk upload file' });
+    }
+});
+
 router.get('/stocks', async (req, res) => {
     try {
         const stocks = await prisma.stock.findMany();
@@ -1797,26 +1927,7 @@ router.post('/orders', async (req, res) => {
                 }
             });
 
-            // 2. Update Inventory (Task 1 & 2)
-            for (const item of orderItems) {
-                // Assuming item.id is the Product ID.
-                // We need to find the linked Stock record.
-                // If the product doesn't exist or isn't linked, we might skip or try to find stock by name/id.
-                // For this implementation, we assume Product.stockId exists.
-
-                const product = await tx.product.findUnique({ where: { id: item.id } });
-
-                if (product && product.stockId) {
-                    await tx.stock.update({
-                        where: { id: product.stockId },
-                        data: {
-                            stock: {
-                                decrement: item.quantity // FIX: Deduct actual quantity (Task 1)
-                            }
-                        }
-                    });
-                }
-            }
+            // 2. Inventory is updated ONLY upon payment (Siparis Yonetimi -> Pay)
 
             // 3. Customer stats will be updated ONLY upon payment (Phase 7 requirement)
             if (customerId) {
@@ -2144,6 +2255,44 @@ router.post('/orders/:id/pay-selected', async (req, res) => {
         // Check if fully paid (no items left)
         const isFullyPaid = currentItems.length === 0;
 
+        // Auto Stock Deduction (Phase 8 Task 1)
+        console.log(`[STOCK] Starting deduction for ${selectedItems.length} selected items`);
+        for (const selection of selectedItems) {
+            // Extract base productId if it's a composite ID (ID-timestamp-random) from client
+            let baseId = selection.id;
+            if (baseId && typeof baseId === 'string' && baseId.length > 36) {
+                baseId = baseId.substring(0, 36);
+            }
+
+            const product = await prisma.product.findUnique({ where: { id: baseId } });
+            console.log(`[STOCK] Processing item ${selection.id} (baseId: ${baseId}): product found=${!!product}, quantity=${selection.quantity}`);
+            if (product) {
+                let targetStockId = product.stockId;
+                if (!targetStockId) {
+                    // Fallback to name match like the frontend does
+                    const stockByName = await prisma.stock.findFirst({
+                        where: { name: { equals: product.name, mode: 'insensitive' } }
+                    });
+                    console.log(`[STOCK] Fallback match for "${product.name}": found=${!!stockByName}`);
+                    if (stockByName) {
+                        targetStockId = stockByName.id;
+                    }
+                }
+
+                if (targetStockId) {
+                    console.log(`[STOCK] Decrementing stock ID ${targetStockId} by ${selection.quantity}`);
+                    await prisma.stock.update({
+                        where: { id: targetStockId },
+                        data: {
+                            stock: { decrement: selection.quantity }
+                        }
+                    });
+                } else {
+                    console.log(`[STOCK] No stock mapping found for "${product.name}"`);
+                }
+            }
+        }
+
         // Update Payment History
         let payments = [];
         try {
@@ -2269,6 +2418,44 @@ router.post('/orders/:id/pay-all', async (req, res) => {
                 payments: JSON.stringify(payments)
             }
         });
+
+        // Auto Stock Deduction (Phase 8 Task 1)
+        console.log(`[STOCK] Starting deduction for all items: ${items.length}`);
+        for (const item of items) {
+            // Extract base productId if it's a composite ID (ID-timestamp-random) from client
+            let baseId = item.id;
+            if (baseId && typeof baseId === 'string' && baseId.length > 36) {
+                baseId = baseId.substring(0, 36);
+            }
+
+            const product = await prisma.product.findUnique({ where: { id: baseId } });
+            console.log(`[STOCK] Processing item ${item.id} (baseId: ${baseId}): product found=${!!product}, quantity=${item.quantity}`);
+            if (product) {
+                let targetStockId = product.stockId;
+                if (!targetStockId) {
+                    // Fallback to name match
+                    const stockByName = await prisma.stock.findFirst({
+                        where: { name: { equals: product.name, mode: 'insensitive' } }
+                    });
+                    console.log(`[STOCK] Fallback match for "${product.name}": found=${!!stockByName}`);
+                    if (stockByName) {
+                        targetStockId = stockByName.id;
+                    }
+                }
+
+                if (targetStockId) {
+                    console.log(`[STOCK] Decrementing stock ID ${targetStockId} by ${item.quantity}`);
+                    await prisma.stock.update({
+                        where: { id: targetStockId },
+                        data: {
+                            stock: { decrement: item.quantity }
+                        }
+                    });
+                } else {
+                    console.log(`[STOCK] No stock mapping found for "${product.name}"`);
+                }
+            }
+        }
 
         // Phase 7: Update Customer Stats upon payment
         if (updatedOrder.customerId) {

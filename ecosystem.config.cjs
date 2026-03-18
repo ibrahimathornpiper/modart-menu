@@ -4,7 +4,7 @@ module.exports = {
             name: 'modart-new-enes-backend',
             script: 'npx',
             args: 'tsx server.ts',
-            cwd: '/home/hornpiper/menu.hornpiper.com',
+            cwd: '/home/hornpiper/menu.hornpiper.site',
             env: {
                 NODE_ENV: 'production',
                 PORT: 2804
@@ -18,7 +18,7 @@ module.exports = {
             name: 'modart-new-enes-frontend',
             script: 'npm',
             args: 'run start',
-            cwd: '/home/hornpiper/menu.hornpiper.com',
+            cwd: '/home/hornpiper/menu.hornpiper.site',
             env: {
                 NODE_ENV: 'production',
                 PORT: 3001

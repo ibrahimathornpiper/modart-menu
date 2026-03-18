@@ -422,12 +422,16 @@ export interface Stock {
     id: string;
     name: string;
     group: string;
+    section: string;
     stock: number;
     minStock: number;
     unit: string;
     lastRestocked: string;
     autoDeduct: boolean;
     price?: number;
+    subType?: string | null;
+    buyingPrice?: number;
+    buyingDate?: string | null;
 }
 
 
@@ -437,6 +441,25 @@ export const stocksAPI = {
         method: 'POST',
         body: JSON.stringify(stock),
     }),
+    uploadBulk: async (file: File) => {
+        const formData = new FormData();
+        formData.append('file', file);
+        const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
+
+        // Dynamically determining API base exactly like apiFetch does
+        const API_BASE = getApiBase();
+
+        const response = await fetch(`${API_BASE}/api/stocks/bulk-upload`, {
+            method: 'POST',
+            headers: token ? { 'Authorization': `Bearer ${token}` } : {},
+            body: formData,
+        });
+        if (!response.ok) {
+            const error = await response.json();
+            throw new Error(error.error || 'Upload failed');
+        }
+        return response.json();
+    },
     update: (id: string, stock: Partial<Stock>) => apiFetch<Stock>(`/api/stocks/${id}`, {
         method: 'PATCH',
         body: JSON.stringify(stock),
