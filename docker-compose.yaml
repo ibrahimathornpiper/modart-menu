@@ -2,7 +2,7 @@ services:
   # === BACKEND ===
   backend:
     build: .
-    container_name: modart_backend_test
+    container_name: modart_backend
     environment:
       - PORT=${BACKEND_PORT}
       - HOST=0.0.0.0
@@ -26,7 +26,7 @@ services:
   # === FRONTEND ===
   frontend:
     build: .
-    container_name: modart_frontend_test
+    container_name: modart_frontend
     command: sh -c "npm run dev -- --port 3001 --host 0.0.0.0"
     ports:
       - "${FRONTEND_PORT}:3001"
@@ -50,7 +50,7 @@ services:
   # === DATABASE ===
   postgres:
     image: postgres:alpine
-    container_name: modart_postgres_test
+    container_name: modart_postgres
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}

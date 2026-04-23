@@ -7,7 +7,7 @@ import { LoginModal } from '../components/LoginModal';
 import { ReservationModal } from '../components/ReservationModal';
 import { WorkshopModal } from '../components/WorkshopModal';
 import { useAuth } from '../context/AuthContext';
-import { workshopsAPI, type Workshop } from '../services/api';
+import { workshopsAPI, workshopDefinitionsAPI, type Workshop, type WorkshopDefinition } from '../services/api';
 
 interface DisplayWorkshop extends Workshop {
     filled: number;
@@ -92,13 +92,20 @@ export default function Workshops() {
 
     const loadWorkshops = async () => {
         try {
-            const data = await workshopsAPI.getAll();
+            const [data, defsData] = await Promise.all([
+                workshopsAPI.getAll(),
+                workshopDefinitionsAPI.getAll().catch(() => [])
+            ]);
+
+            const today = new Date();
+            today.setHours(0, 0, 0, 0);
+
             const rawProcessed = data
                 .filter(w => w.status === 'active' || w.status === 'available' || !w.status)
                 .map(w => ({
                     ...w,
                     filled: w.enrolled || 0,
-                    isExpired: new Date(w.date) < new Date()
+                    isExpired: new Date(w.date) < today
                 }));
 
             // Group by groupId for monthly workshops
@@ -118,17 +125,75 @@ export default function Workshops() {
             groupMap.forEach((sessions, groupId) => {
                 sessions.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
                 const first = sessions[0];
-                const last = sessions[sessions.length - 1];
-
                 const packageEntry: DisplayWorkshop = {
                     ...first,
                     title: first.title, // "Package Name"
                     date: sessions.map(s => s.date).join('|'), // Special format to handle in cards
                     sessions: sessions,
-                    // For a package, we check if the FIRST session has passed to mark as expired
-                    isExpired: new Date(first.date) < new Date(new Date().setHours(0, 0, 0, 0))
+                    // For a package, we check if the LAST session has passed to mark as expired
+                    isExpired: new Date(sessions[sessions.length - 1].date) < today
                 };
                 grouped.push(packageEntry);
+            });
+
+            // Add Workshop Definitions that don't have instantiated sessions yet
+            const activeDefinitions = defsData.filter(def => {
+                if (def.active === false) return false;
+
+                const related = data.filter(w => w.definitionId === def.id || w.title === def.name);
+                const upcoming = related.filter(w => new Date(w.date) >= today);
+
+                // If it HAS upcoming instantiated sessions, it's already displayed in `grouped` above
+                if (upcoming.length > 0) return false;
+
+                return true;
+            });
+
+            activeDefinitions.forEach(def => {
+                const upcomingDate = def.schedules?.find((s: any) => s.date && new Date(s.date) >= today)?.date;
+
+                let isDefExpired = false;
+                let displayDate = new Date().toISOString().split('T')[0];
+
+                if (upcomingDate) {
+                    displayDate = upcomingDate;
+                }
+
+                if (def.schedules && def.schedules.length > 0) {
+                    const hasDates = def.schedules.some((s: any) => !!s.date);
+                    if (hasDates) {
+                        const hasUpcomingDate = def.schedules.some((s: any) => s.date && new Date(s.date) >= today);
+                        isDefExpired = !hasUpcomingDate;
+
+                        if (!upcomingDate) {
+                            // Find the most recent past date
+                            const pastDates = def.schedules
+                                .filter((s: any) => s.date && new Date(s.date) < today)
+                                .map((s: any) => new Date(s.date).getTime())
+                                .sort((a: number, b: number) => b - a);
+
+                            if (pastDates.length > 0) {
+                                displayDate = new Date(pastDates[0]).toISOString().split('T')[0];
+                            }
+                        }
+                    }
+                }
+
+                grouped.push({
+                    id: def.id,
+                    title: def.name,
+                    date: displayDate,
+                    time: '--:--',
+                    type: def.type,
+                    capacity: def.capacity || 10,
+                    enrolled: 0,
+                    filled: 0,
+                    price: def.price || 0,
+                    status: 'available',
+                    description: def.description || '',
+                    image: def.image || '',
+                    isExpired: isDefExpired
+                });
             });
 
             setWorkshops(grouped);
@@ -221,7 +286,7 @@ export default function Workshops() {
                     Atölye Merkezi
                 </h1>
                 <p className="text-gray-600 leading-relaxed">
-                    Kahve kültürünü yakından tanıyın, uzman baristalarımızdan eğitim alın ve tutkunuzu bir üst seviyeye taşıyın.
+                    Yaratıcılığını ortaya çıkar, farklı atölyelerle yeni deneyimler keşfet ve sana ilham veren etkinliklere kolayca katıl.
                 </p>
             </div>
 

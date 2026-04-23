@@ -1,14 +1,12 @@
 
 import React from 'react';
-import { useCart } from '../context/CartContext';
-import { useToast } from '../context/ToastContext';
-import { HiXMark, HiOutlinePlus, HiOutlineMinus } from "react-icons/hi2";
+import { HiXMark } from "react-icons/hi2";
 
 interface ProductModalProps {
     product: {
         id: string;
         name: string;
-        description: string;
+        description?: string;
         price: number;
         image: string;
         category: string;
@@ -19,34 +17,7 @@ interface ProductModalProps {
 }
 
 export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
-    const { addToCart } = useCart();
-    const { showToast } = useToast();
-    const [quantity, setQuantity] = React.useState(1);
-
-    // Reset quantity when modal opens
-    React.useEffect(() => {
-        if (isOpen && product) {
-            setQuantity(1);
-        }
-    }, [isOpen, product]);
-
-    const increaseQuantity = () => {
-        if (product?.availableStock !== undefined && quantity + 1 > product.availableStock) {
-            showToast(`Stokta sadece ${product.availableStock} adet var.`, 'error');
-            return;
-        }
-        setQuantity(q => q + 1);
-    };
-
-    const decreaseQuantity = () => setQuantity(q => q > 1 ? q - 1 : 1);
-
     if (!isOpen || !product) return null;
-
-    const handleAction = () => {
-        // Always add as new item
-        addToCart(product, quantity);
-        onClose();
-    };
 
     return (
         <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
@@ -80,41 +51,14 @@ export function ProductModal({ product, isOpen, onClose }: ProductModalProps) {
                         {product.name}
                     </h2>
 
-                    <p className="text-gray-600 leading-relaxed mb-6">
-                        {product.description}
-                    </p>
-
-                    <div className="mt-auto pt-6 border-t border-brand-secondary">
-                        <div className="flex items-center justify-between mb-4">
-                            <div className="flex items-center gap-3 bg-brand-secondary/30 rounded-xl p-1">
-                                <button
-                                    onClick={decreaseQuantity}
-                                    className="w-8 h-8 flex items-center justify-center rounded-lg bg-white text-brand-primary hover:bg-brand-primary hover:text-white transition-colors disabled:opacity-50"
-                                    disabled={quantity <= 1}
-                                >
-                                    <HiOutlineMinus className="w-5 h-5" />
-                                </button>
-                                <span className="font-bold text-lg min-w-[1.5rem] text-center">{quantity}</span>
-                                <button
-                                    onClick={increaseQuantity}
-                                    className="w-8 h-8 flex items-center justify-center rounded-lg bg-white text-brand-primary hover:bg-brand-primary hover:text-white transition-colors"
-                                >
-                                    <HiOutlinePlus className="w-5 h-5" />
-                                </button>
-                            </div>
-                            <div className="text-2xl font-bold text-brand-primary">
-                                ₺{(product.price * quantity).toFixed(2)}
-                            </div>
-                        </div>
-
-                        <button
-                            onClick={handleAction}
-                            className="w-full bg-brand-primary hover:bg-brand-primary/90 text-white px-6 py-3.5 rounded-xl font-medium shadow-lg hover:shadow-brand-primary/25 transition-all active:scale-95 flex items-center justify-center gap-2"
-                        >
-                            <span>Siparişe Ekle</span>
-                            <span className="bg-white/20 px-2 py-0.5 rounded text-sm">₺{(product.price * quantity).toFixed(2)}</span>
-                        </button>
+                    <div className="text-xl font-bold text-brand-primary mb-6">
+                        ₺{product.price.toFixed(2)}
                     </div>
+
+                    <div 
+                        className="text-gray-600 leading-relaxed max-w-none prose prose-sm prose-p:my-1 prose-h1:text-lg prose-h2:text-md prose-ul:list-disc prose-ol:list-decimal prose-ul:pl-4 prose-ol:pl-4"
+                        dangerouslySetInnerHTML={{ __html: product.description || '' }} 
+                    />
                 </div>
             </div>
         </div>

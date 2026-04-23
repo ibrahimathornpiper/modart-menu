@@ -194,16 +194,25 @@ export default function POSPage() {
             setWorkshops(results[4]);
             setWorkshopDefinitions(results[5]);
             categoriesData = results[6];
+            setCategories(categoriesData);
 
             addLog(`Fetched: T=${tablesData.length}, P=${productsData.length}, O=${ordersData.length}`);
-
             addLog(`Fetched: T=${tablesData.length}, P_Total=${productsData.length}, O=${ordersData.length}`);
 
             // NEW: Fetch POS Sorted Products
-            const sortedResp = await productsAPI.getPosSorted();
+            const sortedResp = await productsAPI.getPosSorted().catch(e => { addLog(`SortedErr: ${e.message}`); return { prioritized: [], alphabetical: [] }; });
             setPrioritizedProducts(sortedResp.prioritized);
             setAlphabeticalProducts(sortedResp.alphabetical);
-            setProducts([...sortedResp.prioritized, ...sortedResp.alphabetical]); // Keep 'products' for search/compatibility
+            const allPosProds = (sortedResp.prioritized.length > 0 || sortedResp.alphabetical.length > 0)
+                ? [...sortedResp.prioritized, ...sortedResp.alphabetical]
+                : productsData;
+
+            setProducts(allPosProds); // Keep 'products' for search/compatibility
+            addLog(`Products state set: ${allPosProds.length} items`);
+            addLog(`Categories state set: ${categoriesData.length} items`);
+            if (allPosProds.length === 0) {
+                addLog("CRITICAL: ALL PRODUCTS LIST IS EMPTY!");
+            }
 
             // Calculate Daily Stats via Backend API (Single Source of Truth)
             try {
@@ -297,9 +306,16 @@ export default function POSPage() {
                 addLog(`Tables set: ${localTables.length}`);
 
                 // Store ALL today's orders for Z-Report (including closed/completed ones)
+                // Filter by either creation date OR having a payment today
+                const todayStr = new Date().toDateString();
                 const todaysOrders = ordersData.filter(o => {
-                    const date = new Date(o.createdAt);
-                    return date.toDateString() === new Date().toDateString();
+                    if (new Date(o.createdAt).toDateString() === todayStr) return true;
+                    try {
+                        const payments = JSON.parse(o.payments || '[]');
+                        return Array.isArray(payments) && payments.some((p: any) => new Date(p.timestamp || p.date).toDateString() === todayStr);
+                    } catch (e) {
+                        return false;
+                    }
                 });
                 setAllDailyOrders(todaysOrders);
             } catch (finalError) {
@@ -332,7 +348,15 @@ export default function POSPage() {
 
             // Refresh allDailyOrders for Z-Report
             const todayStr = new Date().toDateString();
-            const todaysOrders = ordersData.filter(o => new Date(o.createdAt).toDateString() === todayStr);
+            const todaysOrders = ordersData.filter(o => {
+                if (new Date(o.createdAt).toDateString() === todayStr) return true;
+                try {
+                    const payments = JSON.parse(o.payments || '[]');
+                    return Array.isArray(payments) && payments.some((p: any) => new Date(p.timestamp || p.date).toDateString() === todayStr);
+                } catch (e) {
+                    return false;
+                }
+            });
             setAllDailyOrders(todaysOrders);
 
             const activeOrders = ordersData.filter(o => o.status !== 'tamamlandı' && o.status !== 'iptal');
@@ -927,7 +951,10 @@ export default function POSPage() {
         <div className="space-y-6 h-full flex flex-col">
             {/* DEBUG CONSOLE */}
             <div className="bg-black text-green-400 p-2 text-xs font-mono max-h-32 overflow-y-auto mb-2 rounded border border-green-600">
-                <div className="font-bold border-b border-green-800 mb-1">DEBUG MONITOR ({debugLogs.length})</div>
+                <div className="font-bold border-b border-green-800 mb-1 flex justify-between">
+                    <span>DEBUG MONITOR ({debugLogs.length})</span>
+                    <span className="text-white bg-red-600 px-1">PRODS: {products.length} | CATS: {categories.length}</span>
+                </div>
                 {debugLogs.length === 0 && <div>Waiting for logs...</div>}
                 {debugLogs.map((log, i) => (
                     <div key={i}>{log}</div>
@@ -1784,11 +1811,37 @@ export default function POSPage() {
 
                                                     <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-none">
                                                         {(() => {
-                                                            const menuCategories = categories.filter(c => c.type === 'menu').map(c => c.name.toLowerCase());
-                                                            const activeProducts = products.filter(p => posMainTab === 'Ürünler' ? !menuCategories.includes(p.category.toLowerCase()) : menuCategories.includes(p.category.toLowerCase()));
-                                                            const activeCategories = categories.filter(c => posMainTab === 'Ürünler' ? c.type !== 'menu' : c.type === 'menu').map(c => c.name);
+                                                            const menuCategories = categories.filter(c => c.type === 'menu').map(c => (c.name || '').trim().toLocaleLowerCase('tr-TR'));
+                                                            const urunlerCategories = categories.filter(c => c.type === 'urunler').map(c => (c.name || '').trim().toLocaleLowerCase('tr-TR'));
 
-                                                            const tabs = posMainTab === 'Menu' ? ['Sık Kullanılanlar', 'Tümü', ...activeCategories] : ['Tümü', ...activeCategories];
+                                                            const isMenuProduct = (p: Product) => {
+                                                                const pCat = (p.category || '').trim().toLocaleLowerCase('tr-TR');
+                                                                if (menuCategories.includes(pCat)) return true;
+                                                                if (urunlerCategories.includes(pCat)) return false;
+                                                                return true; // Default to menu for unknown categories
+                                                            };
+
+                                                            const activeProducts = products.filter(p => posMainTab === 'Ürünler' ? !isMenuProduct(p) : isMenuProduct(p));
+
+                                                            const categoriesInTab = categories.filter(c => posMainTab === 'Ürünler' ? c.type !== 'menu' : c.type === 'menu').map(c => c.name);
+                                                            const rawProductCategories = Array.from(new Set(activeProducts.map(p => (p.category || '').trim())));
+                                                            // Filter for unique categories case-insensitively
+                                                            const actualProductCategories: string[] = [];
+                                                            const seenCats = new Set<string>();
+                                                            for (const cat of rawProductCategories) {
+                                                                const normalized = cat.toLocaleLowerCase('tr-TR');
+                                                                if (!seenCats.has(normalized)) {
+                                                                    seenCats.add(normalized);
+                                                                    actualProductCategories.push(cat);
+                                                                }
+                                                            }
+
+                                                            const uniqueCategories = [
+                                                                ...categoriesInTab.filter(c => actualProductCategories.some(pc => pc.toLocaleLowerCase('tr-TR') === (c || '').trim().toLocaleLowerCase('tr-TR'))),
+                                                                ...actualProductCategories.filter(pc => !categoriesInTab.some(c => (c || '').trim().toLocaleLowerCase('tr-TR') === pc.toLocaleLowerCase('tr-TR')))
+                                                            ];
+
+                                                            const tabs = posMainTab === 'Menu' ? ['Sık Kullanılanlar', 'Tümü', ...uniqueCategories] : ['Tümü', ...uniqueCategories];
 
                                                             return tabs.map(category => (
                                                                 <button
@@ -1853,14 +1906,38 @@ export default function POSPage() {
                                                 {/* Categories Section */}
                                                 <div className="space-y-8">
                                                     {(() => {
-                                                        const menuCategories = categories.filter(c => c.type === 'menu').map(c => c.name.toLowerCase());
-                                                        const activeProducts = products.filter(p => posMainTab === 'Ürünler' ? !menuCategories.includes(p.category.toLowerCase()) : menuCategories.includes(p.category.toLowerCase()));
-                                                        const searchFiltered = activeProducts.filter(p => p.name.toLowerCase().includes(searchTerm.toLowerCase()));
+                                                        const menuCategories = categories.filter(c => c.type === 'menu').map(c => (c.name || '').trim().toLocaleLowerCase('tr-TR'));
+                                                        const urunlerCategories = categories.filter(c => c.type === 'urunler').map(c => (c.name || '').trim().toLocaleLowerCase('tr-TR'));
+
+                                                        const isMenuProduct = (p: Product) => {
+                                                            const pCat = (p.category || '').trim().toLocaleLowerCase('tr-TR');
+                                                            if (menuCategories.includes(pCat)) return true;
+                                                            if (urunlerCategories.includes(pCat)) return false;
+                                                            return true; // Default to menu for unknown categories
+                                                        };
+
+                                                        const activeProducts = products.filter(p => posMainTab === 'Ürünler' ? !isMenuProduct(p) : isMenuProduct(p));
+                                                        const searchFiltered = activeProducts.filter(p => p.name.toLocaleLowerCase('tr-TR').includes(searchTerm.toLocaleLowerCase('tr-TR')));
 
                                                         const filteredProducts = searchFiltered;
-                                                        const uniqueCategories = searchTerm
-                                                            ? Array.from(new Set(filteredProducts.map(p => p.category)))
-                                                            : categories.filter(c => posMainTab === 'Ürünler' ? c.type !== 'menu' : c.type === 'menu').map(c => c.name);
+
+                                                        const actualProductCategories: string[] = [];
+                                                        const seenCats = new Set<string>();
+                                                        const rawProductCategories = Array.from(new Set(filteredProducts.map(p => (p.category || '').trim())));
+                                                        for (const cat of rawProductCategories) {
+                                                            const normalized = cat.toLocaleLowerCase('tr-TR');
+                                                            if (!seenCats.has(normalized)) {
+                                                                seenCats.add(normalized);
+                                                                actualProductCategories.push(cat);
+                                                            }
+                                                        }
+
+                                                        const categoriesInTab = categories.filter(c => posMainTab === 'Ürünler' ? c.type !== 'menu' : c.type === 'menu').map(c => c.name);
+
+                                                        const uniqueCategories = [
+                                                            ...categoriesInTab.filter(c => actualProductCategories.some(pc => pc.toLocaleLowerCase('tr-TR') === (c || '').trim().toLocaleLowerCase('tr-TR'))),
+                                                            ...actualProductCategories.filter(pc => !categoriesInTab.some(c => (c || '').trim().toLocaleLowerCase('tr-TR') === pc.toLocaleLowerCase('tr-TR')))
+                                                        ];
 
                                                         if (searchTerm && filteredProducts.length === 0) {
                                                             return (
@@ -1874,7 +1951,7 @@ export default function POSPage() {
                                                         }
 
                                                         return uniqueCategories.map(category => {
-                                                            const categoryProducts = filteredProducts.filter(p => p.category.toLowerCase() === category.toLowerCase());
+                                                            const categoryProducts = filteredProducts.filter(p => (p.category || '').trim().toLocaleLowerCase('tr-TR') === (category || '').trim().toLocaleLowerCase('tr-TR'));
 
                                                             return (
                                                                 <div key={category} id={`pos-category-${category}`} className="scroll-mt-4 text-left border-b border-gray-50 pb-6 last:border-0 pt-2">
@@ -1921,7 +1998,22 @@ export default function POSPage() {
                                                             Aylık Atölye Paketleri
                                                         </h4>
                                                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                                                            {workshopDefinitions.map(def => (
+                                                            {workshopDefinitions.filter(def => {
+                                                                const today = new Date();
+                                                                today.setHours(0, 0, 0, 0);
+                                                                const related = workshops.filter(w => w.definitionId === def.id || w.title === def.name);
+                                                                const upcoming = related.filter(w => new Date(w.date) >= today);
+                                                                if (related.length > 0 && upcoming.length === 0) return false;
+
+                                                                if (def.schedules && def.schedules.length > 0) {
+                                                                    const hasDates = def.schedules.some((s: any) => !!s.date);
+                                                                    if (hasDates) {
+                                                                        const hasUpcomingDate = def.schedules.some((s: any) => s.date && new Date(s.date) >= today);
+                                                                        if (!hasUpcomingDate) return false;
+                                                                    }
+                                                                }
+                                                                return true;
+                                                            }).map(def => (
                                                                 <button
                                                                     key={`def-${def.id}`}
                                                                     onClick={() => {
@@ -1949,14 +2041,15 @@ export default function POSPage() {
                                                 )}
 
                                                 {/* Single Sessions */}
-                                                {workshops.filter(w => w.status === 'active' || w.status === 'published' || w.status === 'available' || !w.status).length > 0 && (
+                                                {workshops.filter(w => (w.status === 'active' || w.status === 'published' || w.status === 'available' || !w.status) && new Date(w.date) >= new Date(new Date().setHours(0, 0, 0, 0))).length > 0 && (
                                                     <div className="pb-6">
                                                         <h4 className="border-l-4 border-brand-primary pl-2 text-sm font-bold text-gray-800 uppercase tracking-wide mb-4 opacity-90">
                                                             Yaklaşan Tekil Atölyeler
                                                         </h4>
                                                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                                                            {workshops.filter(w => w.status === 'active' || w.status === 'published' || w.status === 'available' || !w.status).slice(0, 15).map(workshop => {
-                                                                const dateStr = workshop.date instanceof Date ? workshop.date.toLocaleDateString('tr-TR', { day: 'numeric', month: 'short' }) : new Date(workshop.date).toLocaleDateString('tr-TR', { day: 'numeric', month: 'short' });
+                                                            {workshops.filter(w => (w.status === 'active' || w.status === 'published' || w.status === 'available' || !w.status) && new Date(w.date) >= new Date(new Date().setHours(0, 0, 0, 0))).slice(0, 15).map(workshop => {
+                                                                const dateItem = workshop.date ? new Date(workshop.date) : new Date();
+                                                                const dateStr = !isNaN(dateItem.getTime()) ? dateItem.toLocaleDateString('tr-TR', { day: 'numeric', month: 'short' }) : '---';
                                                                 return (
                                                                     <button
                                                                         key={`ws-${workshop.id}`}
@@ -1985,11 +2078,26 @@ export default function POSPage() {
                                                     </div>
                                                 )}
 
-                                                {workshopDefinitions.length === 0 && workshops.filter(w => w.status === 'active' || w.status === 'published' || w.status === 'available' || !w.status).length === 0 && (
-                                                    <div className="text-center py-12">
-                                                        <p className="text-gray-400 font-medium">Aktif atölye veya paket bulunamadı.</p>
-                                                    </div>
-                                                )}
+                                                {workshopDefinitions.filter(def => {
+                                                    const today = new Date();
+                                                    today.setHours(0, 0, 0, 0);
+                                                    const related = workshops.filter(w => w.definitionId === def.id || w.title === def.name);
+                                                    const upcoming = related.filter(w => new Date(w.date) >= today);
+                                                    if (related.length > 0 && upcoming.length === 0) return false;
+
+                                                    if (def.schedules && def.schedules.length > 0) {
+                                                        const hasDates = def.schedules.some((s: any) => !!s.date);
+                                                        if (hasDates) {
+                                                            const hasUpcomingDate = def.schedules.some((s: any) => s.date && new Date(s.date) >= today);
+                                                            if (!hasUpcomingDate) return false;
+                                                        }
+                                                    }
+                                                    return true;
+                                                }).length === 0 && workshops.filter(w => (w.status === 'active' || w.status === 'published' || w.status === 'available' || !w.status) && new Date(w.date) >= new Date(new Date().setHours(0, 0, 0, 0))).length === 0 && (
+                                                        <div className="text-center py-12">
+                                                            <p className="text-gray-400 font-medium">Yaklaşan aktif atölye veya paket bulunamadı.</p>
+                                                        </div>
+                                                    )}
                                             </div>
                                         )}
                                     </div>
@@ -2478,7 +2586,7 @@ export default function POSPage() {
                                                     <td colSpan={4} className="p-6 text-center text-gray-400 italic">Bugün sipariş bulunmamaktadır.</td>
                                                 </tr>
                                             )}
-                                            {allDailyOrders.map(o => {
+                                            {allDailyOrders.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()).map(o => {
                                                 const isTakeaway = !o.tableNumber || Number(o.tableNumber) === 0;
                                                 const statusBadge = o.status === 'tamamlandı'
                                                     ? 'bg-green-100 text-green-700'
@@ -2500,14 +2608,26 @@ export default function POSPage() {
                                                                 return `${i.quantity}x ${i.name}${userName}`;
                                                             }).join(', ')}
                                                         </td>
-                                                        <td className="p-3 text-right font-bold">₺{o.paidTotal || o.total}</td>
+                                                        <td className="p-3 text-right font-bold text-green-600">
+                                                            ₺{(() => {
+                                                                const todayStr = new Date().toDateString();
+                                                                const payments = JSON.parse(o.payments || '[]');
+                                                                const paidToday = payments.reduce((sum: number, p: any) => {
+                                                                    if (new Date(p.timestamp || p.date).toDateString() === todayStr) return sum + p.amount;
+                                                                    return sum;
+                                                                }, 0);
+                                                                // If no explicit payments today but order created today, show paidTotal
+                                                                if (paidToday === 0 && new Date(o.createdAt).toDateString() === todayStr) return o.paidTotal || 0;
+                                                                return paidToday;
+                                                            })().toLocaleString('tr-TR')}
+                                                        </td>
                                                     </tr>
                                                 );
                                             })}
                                         </tbody>
                                     </table>
                                 </div>
-                                <p className="text-xs text-gray-400 mt-2 italic">Toplam {allDailyOrders.length} sipariş listelenmektedir.</p>
+                                <p className="text-xs text-gray-400 mt-2 italic">Toplam {allDailyOrders.length} sipariş listelenmektedir. (Yeniden eskiye sıralı)</p>
                             </div>
                         </div>
 

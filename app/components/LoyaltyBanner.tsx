@@ -45,13 +45,12 @@ export function LoyaltyBanner() {
                     </div>
                 ) : (
                     <div className="py-2">
-                        <h2 className="text-xl font-bold text-gray-900 mb-2">Giriş yaparak ücretsiz kahve kazanabilirsiniz!</h2>
-                        <p className="text-gray-500 mb-4">Her 7 siparişinizde 1 kahve bizden hediye.</p>
+                        <h2 className="text-xl font-bold text-gray-900 mb-2">Atölyelerimizi keşfetmek için tıklayın</h2>
                         <button
-                            onClick={() => setIsLoginModalOpen(true)}
-                            className="inline-block bg-brand-primary text-white px-6 py-2.5 rounded-xl font-medium shadow-lg shadow-brand-primary/20 hover:bg-brand-primary/90 transition-all"
+                            onClick={() => window.location.href = '/workshops'}
+                            className="inline-block mt-4 bg-brand-primary text-white px-6 py-2.5 rounded-xl font-medium shadow-lg shadow-brand-primary/20 hover:bg-brand-primary/90 transition-all"
                         >
-                            Giriş Yap
+                            Atölye Merkezi
                         </button>
                     </div>
                 )}

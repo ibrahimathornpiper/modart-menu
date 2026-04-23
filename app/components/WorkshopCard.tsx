@@ -110,25 +110,9 @@ export function WorkshopCard({
 
                 {/* Footer / Action */}
                 <div className="flex items-center justify-between mt-auto pt-4 border-t border-brand-secondary/30">
-                    <div className={`text-lg font-bold ${isExpired ? 'text-gray-400' : 'text-brand-primary'}`}>
+                    <div className={`text-xl font-bold ${isExpired ? 'text-gray-400' : 'text-brand-primary'}`}>
                         ₺{price}
                     </div>
-
-                    <button
-                        onClick={(e) => { e.stopPropagation(); onReserve(); }}
-                        disabled={isExpired || isFull}
-                        className={`
-                            px-5 py-2.5 rounded-xl font-medium transition-all text-sm
-                            ${isExpired
-                                ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
-                                : isFull
-                                    ? 'bg-red-50 text-red-500 cursor-not-allowed opacity-80'
-                                    : 'bg-brand-primary text-white shadow-lg shadow-brand-primary/20 hover:bg-brand-primary/90 hover:shadow-brand-primary/40 active:scale-95'
-                            }
-                        `}
-                    >
-                        {isExpired ? 'BİTTİ' : isFull ? 'Tükendi' : 'Rezervasyon Yap'}
-                    </button>
                 </div>
             </div>
         </div>

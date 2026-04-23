@@ -5,65 +5,101 @@ const prisma = new PrismaClient();
 export async function generateZReport() {
     console.log('[CRON] Starting Z-Report generation...');
     try {
-        const today = new Date();
-        const startOfDay = new Date(today.setHours(0, 0, 0, 0));
-        const endOfDay = new Date(today.setHours(23, 59, 59, 999));
+        const now = new Date();
+        const startOfDay = new Date(now);
+        startOfDay.setHours(0, 0, 0, 0);
+        const endOfDay = new Date(now);
+        endOfDay.setHours(23, 59, 59, 999);
 
-        // 1. Fetch Today's Orders (Completed ones)
+        // 1. Fetch Orders from last 30 days to catch payments on older orders
+        const thirtyDaysAgo = new Date(now);
+        thirtyDaysAgo.setDate(now.getDate() - 30);
+
         const orders = await prisma.order.findMany({
             where: {
-                createdAt: {
-                    gte: startOfDay,
-                    lte: endOfDay
-                },
-                status: 'tamamlandı'
+                createdAt: { gte: thirtyDaysAgo }
             }
         });
 
-        if (orders.length === 0) {
-            console.log('[CRON] No orders today. Skipping Z-Report.');
-            return;
-        }
-
-        // 2. Calculate Stats
+        // 2. Calculate Stats based on payments made today
         let totalRevenue = 0;
-        let totalOrders = orders.length;
         let paymentMethods = { cash: 0, credit: 0, debit: 0 };
         const productStats: Record<string, { name: string, quantity: number }> = {};
+        const activeOrdersInReport = new Set<number>();
 
         let takeawayRevenue = 0;
         let takeawayCount = 0;
 
         orders.forEach(order => {
-            totalRevenue += order.paidTotal || 0;
+            let orderPaidToday = 0;
+            const isTakeaway = order.tableNumber === 1000 || Number(order.tableNumber) === 0;
 
-            if (order.tableNumber === 1000 || Number(order.tableNumber) === 0) {
-                takeawayRevenue += order.paidTotal || 0;
-                takeawayCount += 1;
-            }
-
-            // Payment method breakdown
             try {
                 const payments = JSON.parse(order.payments || '[]');
-                payments.forEach((p: any) => {
-                    const method = p.method?.toLowerCase();
-                    if (method === 'nakit') paymentMethods.cash += p.amount;
-                    else if (method === 'kredi kartı' || method === 'banka kartı') paymentMethods.credit += p.amount;
-                    else paymentMethods.debit += p.amount;
-                });
-            } catch (e) { }
+                if (Array.isArray(payments) && payments.length > 0) {
+                    payments.forEach((p: any) => {
+                        const pDate = new Date(p.timestamp || p.date);
+                        if (pDate >= startOfDay && pDate <= endOfDay) {
+                            const amount = p.amount || 0;
+                            orderPaidToday += amount;
+                            totalRevenue += amount;
 
-            // Product stats
-            try {
-                const items = JSON.parse(order.paidItems || '[]');
-                items.forEach((item: any) => {
-                    if (!productStats[item.id]) {
-                        productStats[item.id] = { name: item.name, quantity: 0 };
+                            if (isTakeaway) takeawayRevenue += amount;
+
+                            const method = (p.method || 'Nakit').toLowerCase();
+                            if (method === 'nakit' || method === 'cash') paymentMethods.cash += amount;
+                            else if (method === 'kredi kartı' || method === 'banka kartı' || method === 'credit') paymentMethods.credit += amount;
+                            else paymentMethods.debit += amount;
+                        }
+                    });
+                } else if (new Date(order.createdAt) >= startOfDay && new Date(order.createdAt) <= endOfDay) {
+                    // Fallback for orders created today without explicit payment records
+                    const amount = order.paidTotal || 0;
+                    if (amount > 0) {
+                        orderPaidToday = amount;
+                        totalRevenue += amount;
+                        paymentMethods.cash += amount;
+                        if (isTakeaway) takeawayRevenue += amount;
                     }
-                    productStats[item.id].quantity += item.quantity || 0;
-                });
-            } catch (e) { }
+                }
+            } catch (e) {
+                if (new Date(order.createdAt) >= startOfDay && new Date(order.createdAt) <= endOfDay) {
+                    const amount = order.paidTotal || 0;
+                    if (amount > 0) {
+                        orderPaidToday = amount;
+                        totalRevenue += amount;
+                        paymentMethods.cash += amount;
+                        if (isTakeaway) takeawayRevenue += amount;
+                    }
+                }
+            }
+
+            if (orderPaidToday > 0) {
+                activeOrdersInReport.add(order.id);
+                if (isTakeaway) takeawayCount += 1;
+
+                // Track product stats for items paid today
+                try {
+                    const paidItems = JSON.parse(order.paidItems || '[]');
+                    // Count paidItems if the order was completed or created today
+                    if (new Date(order.createdAt) >= startOfDay) {
+                        paidItems.forEach((item: any) => {
+                            if (!productStats[item.id]) {
+                                productStats[item.id] = { name: item.name, quantity: 0 };
+                            }
+                            productStats[item.id].quantity += item.quantity || 0;
+                        });
+                    }
+                } catch (e) { }
+            }
         });
+
+        if (activeOrdersInReport.size === 0) {
+            console.log('[CRON] No payments today. Skipping Z-Report.');
+            return;
+        }
+
+        let totalOrders = activeOrdersInReport.size;
 
         const topProducts = Object.values(productStats)
             .sort((a, b) => b.quantity - a.quantity)

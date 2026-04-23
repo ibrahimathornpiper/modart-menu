@@ -5,7 +5,7 @@ import { ProductModal } from '../components/ProductModal';
 import { LoyaltyBanner } from '../components/LoyaltyBanner';
 import { Link, useSearchParams } from 'react-router';
 import { HiChevronDown, HiOutlineMagnifyingGlass } from "react-icons/hi2";
-import { productsAPI, campaignsAPI, stocksAPI, type Product, type Campaign, type Stock } from '../services/api';
+import { productsAPI, campaignsAPI, stocksAPI, categoriesAPI, type Product, type Campaign, type Stock, type Category } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { useTable } from '../context/TableContext';
 
@@ -23,16 +23,17 @@ interface DisplayProduct extends Product {
 export default function Home() {
   const [searchParams] = useSearchParams();
   const { tableId } = useTable();
+  const [selectedProduct, setSelectedProduct] = useState<DisplayProduct | null>(null);
   const { user, isAuthenticated } = useAuth();
 
   const [products, setProducts] = useState<DisplayProduct[]>([]);
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [stocks, setStocks] = useState<Stock[]>([]);
+  const [categoriesList, setCategoriesList] = useState<Category[]>([]);
   const [loading, setLoading] = useState(true);
 
   const [selectedCategory, setSelectedCategory] = useState('Tümü');
-  const [selectedProduct, setSelectedProduct] = useState<DisplayProduct | null>(null);
-  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<'menu' | 'urunler'>('menu');
   const [searchQuery, setSearchQuery] = useState('');
 
   // Fetch data from API
@@ -42,10 +43,11 @@ export default function Home() {
 
   const loadData = async () => {
     try {
-      const [productsData, campaignsData, stocksData] = await Promise.all([
+      const [productsData, campaignsData, stocksData, categoriesData] = await Promise.all([
         productsAPI.getAll(),
         campaignsAPI.getAll().catch(() => []),
-        stocksAPI.getAll().catch(() => [])
+        stocksAPI.getAll().catch(() => []),
+        categoriesAPI.getAll().catch(() => [])
       ]);
 
       // Apply campaigns and stock status
@@ -111,6 +113,7 @@ export default function Home() {
       setProducts(processedProducts);
       setCampaigns(campaignsData);
       setStocks(stocksData);
+      setCategoriesList(categoriesData);
     } catch (error) {
       console.error('Failed to load products:', error);
     } finally {
@@ -125,23 +128,82 @@ export default function Home() {
     }
   }, [user?.username]);
 
-  // Get unique categories
-  const categories = ['Tümü', ...Array.from(new Set(products.map(p => p.category)))];
+  // Filter Logic
+  const menuCategoryNames = categoriesList.filter(c => c.type === 'menu').map(c => (c.name || '').trim().toLocaleLowerCase('tr-TR'));
+  const urunlerCategoryNames = categoriesList.filter(c => c.type === 'urunler').map(c => (c.name || '').trim().toLocaleLowerCase('tr-TR'));
 
-  const filteredProducts = products.filter(product => {
-    const matchesCategory = selectedCategory === 'Tümü' || product.category === selectedCategory;
+  const isMenuProduct = (p: DisplayProduct) => {
+    const pCat = (p.category || '').trim().toLocaleLowerCase('tr-TR');
+    if (menuCategoryNames.includes(pCat)) return true;
+    if (urunlerCategoryNames.includes(pCat)) return false;
+    return true; // Default to menu
+  };
+
+  const CATEGORY_ORDER = [
+    'ESPRESSO',
+    'BREW',
+    'TÜRK KAHVESİ',
+    'SOĞUK KAHVE',
+    'MATCHA',
+    'ÇAY',
+    'SICAK',
+    'SOĞUK',
+    'TATLI - TUZLU',
+    'EKSTRALAR',
+    'ATÖLYE',
+    'SERAMİK'
+  ];
+
+  const getDisplayCategory = (cat: string) => {
+    if (!cat) return '';
+    const name = cat.trim();
+    const normalized = name.toLocaleUpperCase('tr-TR');
+
+    // Direct match check (common Turkish case issues handled by tr-TR)
+    const exact = CATEGORY_ORDER.find(target => target === normalized || target.toLocaleUpperCase('tr-TR') === normalized);
+    if (exact) return exact;
+
+    // Robust fuzzy matching for variations
+    if (normalized.includes('ESPRESSO')) return 'ESPRESSO';
+    if (normalized.includes('BREW')) return 'BREW';
+    if (normalized.includes('TÜRK') && normalized.includes('KAHVE')) return 'TÜRK KAHVESİ';
+    if (normalized.includes('SOĞUK') && normalized.includes('KAHVE')) return 'SOĞUK KAHVE';
+    if (normalized.includes('MATCHA')) return 'MATCHA';
+    if (normalized.includes('ÇAY')) return 'ÇAY';
+    if (normalized.includes('SICAK')) return 'SICAK';
+    if (normalized.includes('SOĞUK')) return 'SOĞUK';
+    if (normalized.includes('TATLI') || normalized.includes('TUZLU')) return 'TATLI - TUZLU';
+    if (normalized.includes('EKSTRA')) return 'EKSTRALAR';
+    if (normalized.includes('ATÖLYE') || normalized.includes('ATOLYE')) return 'ATÖLYE';
+    if (normalized.includes('SERAMİK') || normalized.includes('SERAMIK')) return 'SERAMİK';
+
+    return normalized; // Fallback to uppercase of whatever it is
+  };
+
+  const tabProducts = products.filter(product => {
+    return activeTab === 'urunler' ? !isMenuProduct(product) : isMenuProduct(product);
+  });
+
+  const rawCategories = Array.from(new Set(tabProducts.map(p => p.category)));
+  const mappedCategories = rawCategories
+    .map(cat => getDisplayCategory(cat))
+    .filter((v, i, a) => a.indexOf(v) === i);
+
+  const categories = [
+    'Tümü',
+    ...CATEGORY_ORDER,
+    ...mappedCategories
+      .filter(cat => !CATEGORY_ORDER.includes(cat))
+      .sort((a, b) => a.localeCompare(b, 'tr-TR'))
+  ];
+
+  const filteredProducts = tabProducts.filter(product => {
+    const productDisplayCat = getDisplayCategory(product.category);
+    const matchesCategory = selectedCategory === 'Tümü' || productDisplayCat === selectedCategory;
     const matchesSearch = product.name.toLowerCase().includes(searchQuery.toLowerCase());
     return matchesCategory && matchesSearch;
   });
 
-  const handleOpenModal = (product: DisplayProduct) => {
-    setSelectedProduct(product);
-    setIsModalOpen(true);
-  };
-
-  const handleCloseModal = () => {
-    setIsModalOpen(false);
-  };
 
   if (loading) {
     return (
@@ -158,13 +220,30 @@ export default function Home() {
       {tableId && (
         <div className="mb-4 p-3 bg-brand-primary/10 border border-brand-primary/20 rounded-xl text-center text-sm">
           <span className="font-medium text-brand-primary">Masa {tableId}</span>
-          <span className="text-gray-600"> - Siparişleriniz bu masaya gönderilecek</span>
         </div>
       )}
 
       <LoyaltyBanner />
 
-      <div className="flex flex-col items-center justify-center gap-4 mb-4 sticky top-20 z-40 py-4 bg-brand-cream/95 backdrop-blur-sm -mx-4 px-4 w-[calc(100%+2rem)] md:w-auto md:mx-auto md:bg-transparent transition-all duration-300">
+      <div className="flex flex-col items-center justify-center gap-3 mb-4 sticky top-20 z-40 py-4 bg-brand-cream/95 backdrop-blur-sm -mx-4 px-4 w-[calc(100%+2rem)] md:w-auto md:mx-auto md:bg-transparent transition-all duration-300">
+
+        {/* Top-Level Tab Toggle */}
+        <div className="flex bg-gray-100/80 p-1.5 rounded-xl w-full md:max-w-xl mx-auto border border-gray-200/50 shadow-sm backdrop-blur-md">
+          <button
+            onClick={() => { setActiveTab('menu'); setSelectedCategory('Tümü'); }}
+            className={`flex-1 py-2 text-sm font-semibold rounded-lg transition-all duration-200 ${activeTab === 'menu' ? 'bg-white text-brand-primary shadow-sm scale-[1.02]' : 'text-gray-500 hover:text-gray-700 hover:bg-white/50'
+              }`}
+          >
+            Menü
+          </button>
+          <button
+            onClick={() => { setActiveTab('urunler'); setSelectedCategory('Tümü'); }}
+            className={`flex-1 py-2 text-sm font-semibold rounded-lg transition-all duration-200 ${activeTab === 'urunler' ? 'bg-white text-brand-primary shadow-sm scale-[1.02]' : 'text-gray-500 hover:text-gray-700 hover:bg-white/50'
+              }`}
+          >
+            Mağaza
+          </button>
+        </div>
 
         <div className="flex items-center gap-3 w-full md:max-w-xl md:mx-auto">
           {/* Category Select */}
@@ -236,7 +315,7 @@ export default function Home() {
         {selectedCategory === 'Tümü' ? (
           // Render all categories
           categories.filter(c => c !== 'Tümü').map(category => {
-            const categoryProducts = filteredProducts.filter(p => p.category === category);
+            const categoryProducts = tabProducts.filter(p => getDisplayCategory(p.category) === category);
             if (categoryProducts.length === 0) return null;
 
             return (
@@ -244,7 +323,7 @@ export default function Home() {
                 <h2 className="text-xl font-bold text-gray-800 mb-4 px-2 border-l-4 border-brand-primary">
                   {category}
                 </h2>
-                <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 md:gap-8">
+                <div className="grid grid-cols-1 gap-4">
                   {categoryProducts.map(product => (
                     <ProductCard
                       key={product.id}
@@ -253,7 +332,7 @@ export default function Home() {
                       description={product.description || ''}
                       price={product.discountedPrice || product.price}
                       originalPrice={product.originalPrice}
-                      category={product.category}
+                      category={getDisplayCategory(product.category)}
                       image={product.image}
                       rating={product.rating}
                       reviews={product.reviews}
@@ -261,7 +340,7 @@ export default function Home() {
                       prepTime={product.prepTime}
                       isOutOfStock={product.isOutOfStock}
                       availableStock={product.availableStock}
-                      onOpenModal={() => handleOpenModal(product)}
+                      onOpenModal={() => setSelectedProduct(product)}
                     />
                   ))}
                 </div>
@@ -270,7 +349,7 @@ export default function Home() {
           })
         ) : (
           // Render specific category
-          <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 md:gap-8">
+          <div className="grid grid-cols-1 gap-4">
             {filteredProducts.map(product => (
               <ProductCard
                 key={product.id}
@@ -279,7 +358,7 @@ export default function Home() {
                 description={product.description || ''}
                 price={product.discountedPrice || product.price}
                 originalPrice={product.originalPrice}
-                category={product.category}
+                category={getDisplayCategory(product.category)}
                 image={product.image}
                 rating={product.rating}
                 reviews={product.reviews}
@@ -287,7 +366,7 @@ export default function Home() {
                 prepTime={product.prepTime}
                 isOutOfStock={product.isOutOfStock}
                 availableStock={product.availableStock}
-                onOpenModal={() => handleOpenModal(product)}
+                onOpenModal={() => setSelectedProduct(product)}
               />
             ))}
           </div>
@@ -301,12 +380,9 @@ export default function Home() {
       )}
 
       <ProductModal
-        product={selectedProduct ? {
-          ...selectedProduct,
-          description: selectedProduct.description || ''
-        } : null}
-        isOpen={isModalOpen}
-        onClose={handleCloseModal}
+        product={selectedProduct ? { ...selectedProduct, category: getDisplayCategory(selectedProduct.category) } : null}
+        isOpen={!!selectedProduct}
+        onClose={() => setSelectedProduct(null)}
       />
     </Layout>
   );

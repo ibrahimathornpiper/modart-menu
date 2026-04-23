@@ -137,7 +137,7 @@ export interface WorkshopDefinition {
     image: string | null;
     active: boolean;
     type: 'monthly' | 'special';
-    schedules?: { dayOfWeek: number; time: string; endTime: string }[];
+    schedules?: { dayOfWeek: number; time: string; endTime: string; date?: string }[];
     createdAt: string;
 }
 

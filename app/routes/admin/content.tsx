@@ -44,6 +44,8 @@ export default function ContentPage() {
     const [editingItem, setEditingItem] = useState<any>(null);
     const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
     const [itemToDelete, setItemToDelete] = useState<any>(null);
+    const [isDeleteCategoryModalOpen, setIsDeleteCategoryModalOpen] = useState(false);
+    const [categoryToDelete, setCategoryToDelete] = useState<any>(null);
     const [newCategoryName, setNewCategoryName] = useState('');
     const [newCategoryType, setNewCategoryType] = useState<'menu' | 'urunler'>('urunler');
     const [loading, setLoading] = useState(true);
@@ -164,6 +166,7 @@ export default function ContentPage() {
                 name: editingItem.name,
                 category: editingItem.category,
                 price: parseFloat(editingItem.price),
+                description: editingItem.description,
                 image: editingItem.image,
                 stockId: editingItem.stockId || null
             });
@@ -190,6 +193,28 @@ export default function ContentPage() {
             showToast('Ürün silindi', 'success');
         } catch (error) {
             showAlert('Ürün silinemedi: ' + (error as Error).message, 'error');
+        }
+    };
+
+    const handleDeleteCategoryClick = (categoryName?: string) => {
+        const targetName = typeof categoryName === 'string' ? categoryName : selectedCategory;
+        const cat = categories.find(c => c.name === targetName);
+        if (cat) {
+            setCategoryToDelete(cat);
+            setIsDeleteCategoryModalOpen(true);
+        }
+    };
+
+    const handleConfirmDeleteCategory = async () => {
+        try {
+            await categoriesAPI.delete(categoryToDelete.id);
+            await loadData();
+            setIsDeleteCategoryModalOpen(false);
+            setCategoryToDelete(null);
+            setSelectedCategory('Tümü');
+            showToast('Kategori silindi', 'success');
+        } catch (error) {
+            showAlert('Kategori silinemedi: ' + (error as Error).message, 'error');
         }
     };
 
@@ -222,18 +247,36 @@ export default function ContentPage() {
     };
 
     // Filters and Logic
-    const menuCategories = categories.filter(c => c.type === 'menu').map(c => c.name.toLowerCase());
-    const availableCategories = categories.filter(c => activeSection === 'urunler' ? c.type !== 'menu' : c.type === 'menu').map(c => c.name);
-    const modalAddCategories = categories.filter(c => newItemType === 'urunler' ? c.type !== 'menu' : c.type === 'menu').map(c => c.name);
+    const menuCategories = categories.filter(c => c.type === 'menu').map(c => (c.name || '').trim().toLocaleLowerCase('tr-TR'));
+    const urunlerCategories = categories.filter(c => c.type === 'urunler').map(c => (c.name || '').trim().toLocaleLowerCase('tr-TR'));
+
+    const isMenuProduct = (p: Product) => {
+        const pCat = (p.category || '').trim().toLocaleLowerCase('tr-TR');
+        if (menuCategories.includes(pCat)) return true;
+        if (urunlerCategories.includes(pCat)) return false;
+        return true; // Default to menu for unknown categories
+    };
 
     const activeProducts = menuItems.filter(item => {
-        const isCafeCategory = menuCategories.includes(item.category.toLowerCase());
-        return activeSection === 'urunler' ? !isCafeCategory : isCafeCategory;
+        return activeSection === 'urunler' ? !isMenuProduct(item) : isMenuProduct(item);
     });
 
+    const categoriesInTab = categories.filter(c => activeSection === 'urunler' ? c.type !== 'menu' : c.type === 'menu').map(c => c.name);
+    const actualProductCategories = Array.from(new Set(activeProducts.map(p => (p.category || '').trim())));
+
+    // Include all categories in the tab, plus any ghost categories that exist in products but not DB
+    const availableCategories: string[] = Array.from(new Set([
+        ...categoriesInTab,
+        ...actualProductCategories.filter(pc => pc !== '')
+    ]));
+
+    const modalAddCategories = categories.filter(c => newItemType === 'urunler' ? c.type !== 'menu' : c.type === 'menu').map(c => c.name);
+
     const filteredItems = activeProducts.filter(item => {
-        const matchesCategory = selectedCategory === 'Tümü' || item.category === selectedCategory;
-        const matchesSearch = item.name.toLowerCase().includes(searchQuery.toLowerCase());
+        const itemCat = (item.category || '').trim().toLocaleLowerCase('tr-TR');
+        const selCat = (selectedCategory || '').trim().toLocaleLowerCase('tr-TR');
+        const matchesCategory = selectedCategory === 'Tümü' || itemCat === selCat;
+        const matchesSearch = item.name.toLocaleLowerCase('tr-TR').includes(searchQuery.toLocaleLowerCase('tr-TR'));
         return matchesCategory && matchesSearch;
     });
 
@@ -248,6 +291,24 @@ export default function ContentPage() {
             ...def,
             upcoming: upcomingWorkshops[0] || null
         };
+    }).filter(def => {
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+
+        // Hide if it has past sessions but NO upcoming sessions
+        const related = workshops.filter(w => w.definitionId === def.id || w.title === def.name);
+        if (related.length > 0 && def.upcoming === null) return false;
+
+        // Also hide if it has explicitly scheduled dates and ALL are in the past
+        if (def.schedules && def.schedules.length > 0) {
+            const hasDates = def.schedules.some((s: any) => !!s.date);
+            if (hasDates) {
+                const hasUpcomingDate = def.schedules.some((s: any) => s.date && new Date(s.date) >= today);
+                if (!hasUpcomingDate) return false;
+            }
+        }
+
+        return true;
     });
 
     const scrollToSection = (id: string, section: 'menu' | 'workshops' | 'urunler') => {
@@ -393,16 +454,27 @@ export default function ContentPage() {
                         className="w-full pl-10 pr-4 py-2 rounded-lg border border-gray-200 focus:outline-none focus:ring-2 focus:ring-brand-primary/20"
                     />
                 </div>
-                <select
-                    value={selectedCategory}
-                    onChange={(e) => setSelectedCategory(e.target.value)}
-                    className="px-4 py-2 bg-white border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-primary/20"
-                >
-                    <option value="Tümü">Tüm Kategoriler</option>
-                    {availableCategories.map(cat => (
-                        <option key={cat} value={cat}>{cat}</option>
-                    ))}
-                </select>
+                <div className="flex gap-2">
+                    <select
+                        value={selectedCategory}
+                        onChange={(e) => setSelectedCategory(e.target.value)}
+                        className="px-4 py-2 bg-white border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-primary/20"
+                    >
+                        <option value="Tümü">Tüm Kategoriler</option>
+                        {availableCategories.map(cat => (
+                            <option key={cat} value={cat}>{cat}</option>
+                        ))}
+                    </select>
+                    {selectedCategory !== 'Tümü' && (
+                        <button
+                            onClick={handleDeleteCategoryClick}
+                            className="p-2 text-red-600 bg-white border border-gray-200 hover:bg-red-50 hover:border-red-200 rounded-lg transition-colors"
+                            title="Kategoriyi Sil"
+                        >
+                            <HiOutlineTrash className="w-5 h-5" />
+                        </button>
+                    )}
+                </div>
             </div>
 
             {/* Dynamic Content Sections */}
@@ -413,13 +485,23 @@ export default function ContentPage() {
                         <h2 className="text-xl font-black text-gray-800 tracking-tight">MENÜ YÖNETİMİ</h2>
                         <div className="flex gap-2">
                             {['Tümü', ...categories.filter(c => c.type === 'menu').map(c => c.name)].map(cat => (
-                                <button
-                                    key={cat}
-                                    onClick={() => { setSelectedCategory(cat); setActiveSection('menu'); }}
-                                    className={`px-4 py-1.5 rounded-full text-xs font-bold transition-all ${selectedCategory === cat && activeSection === 'menu' ? 'bg-brand-primary text-white' : 'bg-gray-100 text-gray-500 hover:bg-gray-200'}`}
-                                >
-                                    {cat}
-                                </button>
+                                <div key={cat} className="flex items-center">
+                                    <button
+                                        onClick={() => { setSelectedCategory(cat); setActiveSection('menu'); }}
+                                        className={`px-4 py-1.5 rounded-full text-xs font-bold transition-all flex items-center gap-1.5 ${selectedCategory === cat && activeSection === 'menu' ? 'bg-brand-primary text-white' : 'bg-gray-100 text-gray-500 hover:bg-gray-200'}`}
+                                    >
+                                        {cat}
+                                        {selectedCategory === cat && cat !== 'Tümü' && (
+                                            <div 
+                                                onClick={(e) => { e.stopPropagation(); handleDeleteCategoryClick(cat); }}
+                                                className="hover:text-red-200 bg-white/20 rounded-full p-0.5"
+                                                title="Kategoriyi Sil"
+                                            >
+                                                <HiOutlineXMark className="w-3 h-3" />
+                                            </div>
+                                        )}
+                                    </button>
+                                </div>
                             ))}
                         </div>
                     </div>
@@ -501,13 +583,23 @@ export default function ContentPage() {
                         <h2 className="text-xl font-black text-gray-800 tracking-tight">ÜRÜN YÖNETİMİ</h2>
                         <div className="flex gap-2">
                             {['Tümü', ...categories.filter(c => c.type !== 'menu').map(c => c.name)].map(cat => (
-                                <button
-                                    key={cat}
-                                    onClick={() => { setSelectedCategory(cat); setActiveSection('urunler'); }}
-                                    className={`px-4 py-1.5 rounded-full text-xs font-bold transition-all ${selectedCategory === cat && activeSection === 'urunler' ? 'bg-brand-primary text-white' : 'bg-gray-100 text-gray-500 hover:bg-gray-200'}`}
-                                >
-                                    {cat}
-                                </button>
+                                <div key={cat} className="flex items-center">
+                                    <button
+                                        onClick={() => { setSelectedCategory(cat); setActiveSection('urunler'); }}
+                                        className={`px-4 py-1.5 rounded-full text-xs font-bold transition-all flex items-center gap-1.5 ${selectedCategory === cat && activeSection === 'urunler' ? 'bg-brand-primary text-white' : 'bg-gray-100 text-gray-500 hover:bg-gray-200'}`}
+                                    >
+                                        {cat}
+                                        {selectedCategory === cat && cat !== 'Tümü' && (
+                                            <div 
+                                                onClick={(e) => { e.stopPropagation(); handleDeleteCategoryClick(cat); }}
+                                                className="hover:text-red-200 bg-white/20 rounded-full p-0.5"
+                                                title="Kategoriyi Sil"
+                                            >
+                                                <HiOutlineXMark className="w-3 h-3" />
+                                            </div>
+                                        )}
+                                    </button>
+                                </div>
                             ))}
                         </div>
                     </div>
@@ -715,6 +807,20 @@ export default function ContentPage() {
                         <div className="flex gap-3">
                             <button onClick={() => setIsDeleteModalOpen(false)} className="flex-1 py-2.5 bg-gray-100 rounded-lg">Vazgeç</button>
                             <button onClick={handleConfirmDelete} className="flex-1 py-2.5 bg-red-600 text-white rounded-lg font-bold">Sil</button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {isDeleteCategoryModalOpen && categoryToDelete && (
+                <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4 z-[60]">
+                    <div className="bg-white rounded-2xl p-6 max-w-sm w-full text-center">
+                        <HiOutlineTrash className="w-12 h-12 text-red-600 mx-auto mb-4" />
+                        <h3 className="text-xl font-bold mb-2">Kategoriyi Sil</h3>
+                        <p className="text-gray-500 mb-6 font-medium">"{categoryToDelete.name}" kategorisi kalıcı olarak silinecek.</p>
+                        <div className="flex gap-3">
+                            <button onClick={() => setIsDeleteCategoryModalOpen(false)} className="flex-1 py-2.5 bg-gray-100 rounded-lg hover:bg-gray-200 transition-colors">Vazgeç</button>
+                            <button onClick={handleConfirmDeleteCategory} className="flex-1 py-2.5 bg-red-600 text-white rounded-lg font-bold hover:bg-red-700 transition-colors">Sil</button>
                         </div>
                     </div>
                 </div>

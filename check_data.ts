@@ -1,27 +1,20 @@
-import { PrismaClient } from '@prisma/client';
-
-const prisma = new PrismaClient();
+import { prisma } from './db.js';
 
 async function main() {
-    console.log('--- Checking Database Content ---');
+    console.log("Categories:");
+    const cats = await prisma.category.findMany();
+    console.log(cats);
 
-    // Check Products
-    const productCount = await prisma.product.count();
-    console.log(`\nProducts found: ${productCount}`);
-    if (productCount > 0) {
-        const products = await prisma.product.findMany({ take: 3 });
-        console.log('Sample Products:', JSON.stringify(products, null, 2));
-    }
+    console.log("\nProducts (sample):");
+    const prods = await prisma.product.findMany({ take: 5 });
+    console.log(prods);
 
-    // Check Workshops
-    const workshopCount = await prisma.workshop.count();
-    console.log(`\nWorkshops found: ${workshopCount}`);
-    if (workshopCount > 0) {
-        const workshops = await prisma.workshop.findMany({ take: 3 });
-        console.log('Sample Workshops:', JSON.stringify(workshops, null, 2));
-    }
+    console.log("\nCounts:");
+    console.log("Categories count:", await prisma.category.count());
+    console.log("Products count:", await prisma.product.count());
+
+    const isShortcutCount = await prisma.product.count({ where: { isShortcut: true } });
+    console.log("isShortcut count:", isShortcutCount);
 }
 
-main()
-    .catch((e) => console.error(e))
-    .finally(async () => await prisma.$disconnect());
+main().catch(console.error).finally(() => prisma.$disconnect());

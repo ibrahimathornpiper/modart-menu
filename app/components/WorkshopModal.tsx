@@ -107,7 +107,7 @@ export function WorkshopModal({ workshop, isOpen, onClose, onReserve }: Workshop
                                     Paket Seansları ({workshop.sessions.length} Ders)
                                 </h4>
                                 <div className="space-y-2">
-                                    {workshop.sessions.map((session, idx) => (
+                                    {workshop.sessions.slice(0, 4).map((session, idx) => (
                                         <div key={session.id} className="flex items-center justify-between bg-white px-3 py-2 rounded-lg border border-gray-100 text-xs shadow-sm">
                                             <div className="flex items-center gap-2">
                                                 <span className="w-5 h-5 flex items-center justify-center bg-brand-primary/10 text-brand-primary rounded-full font-bold">
@@ -132,30 +132,19 @@ export function WorkshopModal({ workshop, isOpen, onClose, onReserve }: Workshop
 
                     {/* Footer / Action */}
                     <div className="mt-auto pt-4 border-t border-brand-secondary">
-                        <div className="flex items-center justify-between mb-4">
-                            {!isMonthly && (
+                        <div className="flex items-center justify-between">
+                            {!isMonthly ? (
                                 <div className="flex items-center gap-2">
                                     <HiOutlineCurrencyDollar className="w-6 h-6 text-brand-primary" />
                                     <span className="text-2xl font-bold text-brand-primary">₺{workshop.price}</span>
                                 </div>
+                            ) : (
+                                <div className="flex items-center gap-2">
+                                    <span className="text-xl font-bold text-brand-primary">₺{workshop.price}</span>
+                                    <span className="text-sm text-gray-500">/ paket</span>
+                                </div>
                             )}
                         </div>
-
-                        <button
-                            onClick={handleReserve}
-                            disabled={workshop.isExpired || isFull}
-                            className={`
-                                w-full px-6 py-3.5 rounded-xl font-medium transition-all flex items-center justify-center gap-2
-                                ${workshop.isExpired
-                                    ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
-                                    : isFull
-                                        ? 'bg-red-50 text-red-500 cursor-not-allowed opacity-80'
-                                        : 'bg-brand-primary text-white shadow-lg shadow-brand-primary/20 hover:bg-brand-primary/90 hover:shadow-brand-primary/40 active:scale-95'
-                                }
-                            `}
-                        >
-                            {workshop.isExpired ? 'Geçmiş Etkinlik' : isFull ? 'Kontenjan Dolu' : 'Rezervasyon Yap'}
-                        </button>
                     </div>
                 </div>
             </div>

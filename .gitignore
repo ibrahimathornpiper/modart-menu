@@ -7,6 +7,8 @@ Thumbs.db
 docker-compose.yml
 Dockerfile
 backup_*.sql
+*.sql
+*.bak
 
 
 # --- Python & Virtual Environments (ВАЖНО!) ---
@@ -58,7 +60,51 @@ prisma/backups/
 public/uploads/*
 !public/uploads/.gitkeep
 
-# Если изображения в корне public — это мусор от тестов:
-# public/*.png
-# public/*.jpg
-# public/*.webp
+# --- Temporary & Utility Scripts (Root level) ---
+# Ignoring root level scripts that are likely one-offs/debug
+# (excluding core files)
+*.ts
+*.js
+*.cjs
+*.mjs
+*.jsx
+*.php
+*.html
+*.json
+*.sql
+
+# Whitelist core files
+!app/
+!public/
+!prisma/
+!package.json
+!package-lock.json
+!tsconfig.json
+!vite.config.ts
+!react-router.config.ts
+!routes.ts
+!server.ts
+!db.ts
+!Dockerfile
+!docker-compose.yaml
+!.gitignore
+!.dockerignore
+!.htaccess
+!README.md
+!ecosystem.config.cjs
+!deploy.sh
+!cron.ts
+!*.md
+
+# Specific temp files seen in listing
+.temp_*
+extracted_*
+new_layout.jsx
+probe.html
+info.php
+defs.json
+backend_debug.log
+frontend.log
+server.log
+backup_*
+*.bak

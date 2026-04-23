@@ -1120,21 +1120,25 @@ router.get('/analytics/summary', async (req, res) => {
         });
         const totalRevenue = allRevenueOrders.reduce((sum, o) => sum + (o.paidTotal || 0), 0);
 
-        // Daily Stats (Last 7 Days)
+        // Daily Stats (Last 30 Days to catch payments on older orders)
         const now = new Date();
-        const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+        const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
 
         const recentOrders = await prisma.order.findMany({
             where: {
-                createdAt: { gte: sevenDaysAgo }
+                createdAt: { gte: thirtyDaysAgo }
             },
             select: {
+                id: true,
                 createdAt: true,
                 paidTotal: true,
                 total: true,
                 payments: true,
                 items: true,
-                paidItems: true
+                paidItems: true,
+                status: true,
+                deliveryStatus: true,
+                customerId: true
             }
         });
 
@@ -1145,30 +1149,46 @@ router.get('/analytics/summary', async (req, res) => {
         startOfTodayTurkeyUTC.setUTCHours(0, 0, 0, 0);
         const startOfTodayInUTC = new Date(startOfTodayTurkeyUTC.getTime() - turkeyOffset);
 
-        const todaysOrders = recentOrders.filter((o: any) => new Date(o.createdAt) >= startOfTodayInUTC);
-        const todayRevenue = todaysOrders.reduce((sum: number, o: any) => sum + (o.paidTotal || 0), 0);
-        const todayCount = todaysOrders.length;
-        const averageOrder = todayCount > 0 ? todayRevenue / todayCount : 0;
-
-        // Payment Method Totals
+        // Calculate stats based on actual payments made today
+        let todayRevenue = 0;
         const paymentMethods = { cash: 0, credit: 0, debit: 0 };
-        todaysOrders.forEach((order: any) => {
+        const todaysOrdersSet = new Set<number>();
+
+        recentOrders.forEach((order: any) => {
+            let orderPaidToday = 0;
             try {
                 const payments = JSON.parse(order.payments || '[]');
                 if (Array.isArray(payments) && payments.length > 0) {
                     payments.forEach((p: any) => {
-                        const method = (p.method || 'Nakit').toLowerCase();
-                        if (method === 'nakit' || method === 'cash') paymentMethods.cash += p.amount;
-                        else if (method === 'kredi kartı' || method === 'credit') paymentMethods.credit += p.amount;
-                        else if (method === 'banka kartı' || method === 'debit') paymentMethods.debit += p.amount;
+                        if (new Date(p.timestamp || p.date) >= startOfTodayInUTC) {
+                            orderPaidToday += p.amount;
+                            const method = (p.method || 'Nakit').toLowerCase();
+                            if (method === 'nakit' || method === 'cash') paymentMethods.cash += p.amount;
+                            else if (method === 'kredi kartı' || method === 'credit') paymentMethods.credit += p.amount;
+                            else if (method === 'banka kartı' || method === 'debit') paymentMethods.debit += p.amount;
+                        }
                     });
-                } else if (order.paidTotal > 0) {
+                } else if (order.paidTotal > 0 && new Date(order.createdAt) >= startOfTodayInUTC) {
+                    // Fallback for orders created today without explicit payment records
+                    orderPaidToday = order.paidTotal;
                     paymentMethods.cash += order.paidTotal;
                 }
             } catch (e) {
-                if (order.paidTotal > 0) paymentMethods.cash += order.paidTotal;
+                if (order.paidTotal > 0 && new Date(order.createdAt) >= startOfTodayInUTC) {
+                    orderPaidToday = order.paidTotal;
+                    paymentMethods.cash += order.paidTotal;
+                }
+            }
+
+            if (orderPaidToday > 0) {
+                todayRevenue += orderPaidToday;
+                todaysOrdersSet.add(order.id);
             }
         });
+
+        const todaysOrders = recentOrders.filter((o: any) => todaysOrdersSet.has(o.id));
+        const todayCount = todaysOrders.length;
+        const averageOrder = todayCount > 0 ? todayRevenue / todayCount : 0;
 
         const discountMap: Record<string, { name: string, count: number, totalDiscount: number }> = {};
         todaysOrders.forEach((order: any) => {
@@ -2387,19 +2407,24 @@ router.post('/orders/:id/pay-all', async (req, res) => {
         if (!order) return res.status(404).json({ error: 'Order not found' });
 
         const { paymentMethod } = req.body;
-        // Mark all items as paid
+        // Mark all remaining items as paid, preserving previously paid items from pay-selected
         const items = JSON.parse(order.items);
-        const paidItems = items.map((i: any) => ({
+        let existingPaidItems: any[] = [];
+        try { existingPaidItems = JSON.parse(order.paidItems || '[]'); } catch (e) { }
+        const newlyPaidItems = items.map((i: any) => ({
             ...i,
             paidAt: new Date().toISOString()
         }));
+        const paidItems = [...existingPaidItems, ...newlyPaidItems];
 
         let payments = [];
         try {
             payments = JSON.parse(order.payments || '[]');
         } catch (e) { }
 
-        const amountToPay = order.total - (order.paidTotal || 0);
+        // order.total already reflects only remaining unpaid items (pay-selected reduces it)
+        // so we should NOT subtract paidTotal again
+        const amountToPay = order.total;
         payments.push({
             amount: amountToPay,
             method: paymentMethod || 'Nakit',
@@ -2412,7 +2437,7 @@ router.post('/orders/:id/pay-all', async (req, res) => {
                 items: '[]',
                 total: 0,
                 paidItems: JSON.stringify(paidItems),
-                paidTotal: order.total,
+                paidTotal: (order.paidTotal || 0) + order.total,
                 status: 'tamamlandı',
                 deliveryStatus: 'completed',
                 payments: JSON.stringify(payments)

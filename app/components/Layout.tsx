@@ -87,6 +87,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
                         >
                             Atölye
                         </NavLink>
+                        {/* User/Login Section Hidden */}
+                        {/* 
                         <div className="h-4 w-px bg-brand-primary/20"></div>
                         {user ? (
                             <div className="flex items-center gap-4">
@@ -108,9 +110,11 @@ export function Layout({ children }: { children: React.ReactNode }) {
                                 Giriş Yap
                             </button>
                         )}
+                        */}
                     </nav>
 
-                    {/* Cart Button */}
+                    {/* Cart Button Hidden - Catalog Mode */}
+                    {/* 
                     <div className="flex-shrink-0 flex items-center gap-4">
                         <button
                             onClick={openCart}
@@ -124,6 +128,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
                             )}
                         </button>
                     </div>
+                    */}
                 </div>
             </header>
 

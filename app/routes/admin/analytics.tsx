@@ -115,33 +115,93 @@ export default function AnalyticsPage() {
                 break;
         }
 
-        // 1. Filter Orders by Date
-        const filteredOrders = orders.filter(order => {
+        // 1. Broadly identify orders that might have activity in this range
+        const safeStartDate = new Date(startDate);
+        safeStartDate.setDate(safeStartDate.getDate() - 60); // Check orders from up to 2 months ago for late payments
+
+        const relevantOrders = orders.filter(order => {
             const orderDate = new Date(order.createdAt);
-            // We compare actual Date objects which handles timezones if configured correctly or simple enough
-            if (selectedPeriod === 'custom') {
-                return orderDate >= startDate && orderDate <= endDate;
-            }
-            return orderDate >= startDate;
+            if (selectedPeriod === 'all') return true;
+            return orderDate >= safeStartDate;
         });
 
-        // 2. Calculate Stats
-        const totalOrders = filteredOrders.length;
-        const totalRevenue = filteredOrders.reduce((sum, o) => sum + (o.paidTotal || 0), 0);
-        const averageOrder = totalOrders > 0 ? totalRevenue / totalOrders : 0;
-
-        // 3. Calculate Daily Stats
+        // 2. Process Stats based on Payments
+        let totalRevenue = 0;
+        const paymentMethods = { cash: 0, credit: 0, debit: 0 };
         const dailyMap: Record<string, { orders: number; revenue: number }> = {};
-        filteredOrders.forEach(order => {
-            // Use Local Date String for grouping to match user's timezone "Today"
-            const dateKey = new Date(order.createdAt).toLocaleDateString('tr-TR', { year: 'numeric', month: '2-digit', day: '2-digit' }).split('.').reverse().join('-');
+        const activeOrdersInPeriod = new Set<number>();
 
-            if (!dailyMap[dateKey]) {
-                dailyMap[dateKey] = { orders: 0, revenue: 0 };
+        relevantOrders.forEach(order => {
+            let orderRevenueInPeriod = 0;
+            try {
+                const payments = JSON.parse(order.payments || '[]');
+                if (Array.isArray(payments) && payments.length > 0) {
+                    payments.forEach((p: any) => {
+                        const pDate = new Date(p.timestamp || p.date);
+                        if (pDate >= startDate && (selectedPeriod !== 'custom' || pDate <= endDate)) {
+                            const amount = p.amount || 0;
+                            orderRevenueInPeriod += amount;
+                            totalRevenue += amount;
+
+                            // Payment Method
+                            const method = (p.method || 'Nakit').toLowerCase();
+                            if (method === 'nakit' || method === 'cash') paymentMethods.cash += amount;
+                            else if (method === 'kredi kartı' || method === 'credit') paymentMethods.credit += amount;
+                            else if (method === 'banka kartı' || method === 'debit') paymentMethods.debit += amount;
+
+                            // Daily grouping
+                            const dateKey = pDate.toLocaleDateString('tr-TR', { year: 'numeric', month: '2-digit', day: '2-digit' }).split('.').reverse().join('-');
+                            if (!dailyMap[dateKey]) dailyMap[dateKey] = { orders: 0, revenue: 0 };
+                            dailyMap[dateKey].revenue += amount;
+                        }
+                    });
+                } else {
+                    // Fallback for orders without explicit payment records (Legacy)
+                    const orderDate = new Date(order.createdAt);
+                    if (orderDate >= startDate && (selectedPeriod !== 'custom' || orderDate <= endDate)) {
+                        const amount = order.paidTotal || 0;
+                        if (amount > 0) {
+                            orderRevenueInPeriod += amount;
+                            totalRevenue += amount;
+                            paymentMethods.cash += amount; // Assume cash for legacy
+
+                            const dateKey = orderDate.toLocaleDateString('tr-TR', { year: 'numeric', month: '2-digit', day: '2-digit' }).split('.').reverse().join('-');
+                            if (!dailyMap[dateKey]) dailyMap[dateKey] = { orders: 0, revenue: 0 };
+                            dailyMap[dateKey].revenue += amount;
+                        }
+                    }
+                }
+            } catch (e) {
+                // If parsing fails, use creation date as fallback
+                const orderDate = new Date(order.createdAt);
+                if (orderDate >= startDate && (selectedPeriod !== 'custom' || orderDate <= endDate)) {
+                    const amount = order.paidTotal || 0;
+                    if (amount > 0) {
+                        orderRevenueInPeriod += amount;
+                        totalRevenue += amount;
+                        paymentMethods.cash += amount;
+                    }
+                }
             }
-            dailyMap[dateKey].orders++;
-            dailyMap[dateKey].revenue += (order.paidTotal || 0);
+
+            if (orderRevenueInPeriod > 0 || (new Date(order.createdAt) >= startDate && (selectedPeriod !== 'custom' || new Date(order.createdAt) <= endDate))) {
+                activeOrdersInPeriod.add(order.id as number);
+                // Also count the order toward daily count if created in period
+                const createDate = new Date(order.createdAt);
+                if (createDate >= startDate && (selectedPeriod !== 'custom' || createDate <= endDate)) {
+                    const dateKey = createDate.toLocaleDateString('tr-TR', { year: 'numeric', month: '2-digit', day: '2-digit' }).split('.').reverse().join('-');
+                    if (!dailyMap[dateKey]) dailyMap[dateKey] = { orders: 0, revenue: 0 };
+                    dailyMap[dateKey].orders++;
+                }
+            }
         });
+
+        const filteredOrders = relevantOrders.filter(o => activeOrdersInPeriod.has(o.id as number));
+        const totalOrders = filteredOrders.filter(o => {
+            const d = new Date(o.createdAt);
+            return d >= startDate && (selectedPeriod !== 'custom' || d <= endDate);
+        }).length;
+        const averageOrder = totalOrders > 0 ? totalRevenue / totalOrders : totalRevenue;
 
         const dailyStats = Object.entries(dailyMap)
             .map(([date, data]) => ({ date, ...data }))
@@ -217,34 +277,11 @@ export default function AnalyticsPage() {
             .sort((a, b) => b.count - a.count)
             .map((p, i) => ({ ...p, rank: i + 1 }));
 
-
-        // 5. Calculate Takeaway Stats (tableNumber = 0 or null) - Same logic as POS
+        // 5. Calculate Takeaway Stats
         const takeawayOrders = filteredOrders.filter(o => !o.tableNumber || Number(o.tableNumber) === 0);
-        // Only completed takeaway orders count for revenue/count in analytics
         const completedTakeaway = takeawayOrders.filter(o => o.status === 'tamamlandı' || o.deliveryStatus === 'completed');
         const takeawayRevenue = completedTakeaway.reduce((sum, o) => sum + (o.total || 0), 0);
         const takeawayCount = completedTakeaway.length;
-
-        // 6. Calculate Payment Method Stats
-        const paymentMethods = { cash: 0, credit: 0, debit: 0 };
-        filteredOrders.forEach(order => {
-            try {
-                const payments = JSON.parse(order.payments || '[]');
-                if (Array.isArray(payments) && payments.length > 0) {
-                    payments.forEach((p: any) => {
-                        const method = (p.method || 'Nakit').toLowerCase();
-                        if (method === 'nakit' || method === 'cash') paymentMethods.cash += p.amount;
-                        else if (method === 'kredi kartı' || method === 'credit') paymentMethods.credit += p.amount;
-                        else if (method === 'banka kartı' || method === 'debit') paymentMethods.debit += p.amount;
-                    });
-                } else if (order.paidTotal > 0) {
-                    // Fallback for orders without explicit payment logs
-                    paymentMethods.cash += order.paidTotal;
-                }
-            } catch (e) {
-                if (order.paidTotal > 0) paymentMethods.cash += order.paidTotal;
-            }
-        });
         // 7. Calculate Complimentary Items
         let complimentaryCount = 0;
         filteredOrders.forEach(order => {
